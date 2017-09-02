@@ -1,19 +1,16 @@
-## How To Deploy Kubernetes Cluster
-
-
-Kubernetes 1.7 HA 高可用集群部署
+#Kubernetes 1.7 HA 高可用集群部署
 
 
 本文档将介绍如何使用二进制包手动部署一个高可用的Kubernetes 1.7集群
 
 目的：
-1 尽快我们可以使用kubeadm快速初始化一个Kubernetes集群，但是当前kubeadm还不能用于生产环境，同事kubeadm搭建的集群环境Master节点不是HA的，ETCD也没有进行集群化部署。
-2 我们更希望运维、开发人员能通过一步步的部署方式来学习了解Kubernetes集群的配置关系，各组件的交互原理能够快速的解决实际问题
-3 本文档采用了 TLS 双向认证、RBAC授权等严格的安全机制，建议从头开始部署，否则会出现大量的认证、授权失败问题。
+> 1 尽快我们可以使用kubeadm快速初始化一个Kubernetes集群，但是当前kubeadm还不能用于生产环境，同事kubeadm搭建的集群环境Master节点不是HA的，ETCD也没有进行集群化部署。
+> 2 我们更希望运维、开发人员能通过一步步的部署方式来学习了解Kubernetes集群的配置关系，各组件的交互原理能够快速的解决实际问题
+> 3 本文档采用了 TLS 双向认证、RBAC授权等严格的安全机制，建议从头开始部署，否则会出现大量的认证、授权失败问题。
 
-1.环境准备
+## 1.环境准备
 
-1.1 系统环境
+### 1.1 系统环境
 Kubernetes 1.7.4
 Docker 17.04.0-ce
 Etcd 3.2.6
@@ -25,27 +22,19 @@ kubedns、dashboard、heapster (influxdb、grafana)、EFK (elasticsearch、fluen
 
 节点配置如下
 Proxy: 10.138.232.140  (部署HAProxy)
-Node00: 10.138.48.164  (master node docker Calico)
-Node01: 10.138.232.252 (master node docker Calico)
-Node02: 10.138.24.24   (master node docker Calico)
+Node00: 10.138.48.164  (etcd master node docker Calico)
+Node01: 10.138.232.252 (etcd master node docker Calico)
+Node02: 10.138.24.24   (etcd master node docker Calico)
 
-1.2 安装包下载
+### 1.2 安装包下载
 
-cfssl
-etcd
-calico
-kubernetes
-创建CA证书
-kubernetes各组件及其依赖的组件需要使用 TLS 证书对通信进行加密，本文档使用 CloudFlare 的 PKI 工具集 [cfssl](https://github.com/cloudflare/cfssl) 来生成 Certificate Authority (CA) 证书和秘钥文件，CA 是自签名的证书，用来签名后续创建的其它 TLS 证书。
-ps：cfssl是kubernetes体系推荐的常用的证书工具，但是此工具还没有找到像openssl支持证书中多个“O”[org]的支持办法。知道的同学欢迎联系我告知一下(万分感谢)。
+>cfssl
 
-用户定义
-k8s 具备sudo权限
-
+```
 安装CFSSL
 wget https://pkg.cfssl.org/R1.2/cfssl_linux-amd64
 chmod +x cfssl_linux-amd64
-sudo mv cfssl_linux-amd64 /opt/cfssl/cfssl
+sudo mv cfssl_linux-amd64  /usr/local/cfssl/cfssl
 
 wget https://pkg.cfssl.org/R1.2/cfssljson_linux-amd64
 chmod +x cfssljson_linux-amd64
@@ -63,6 +52,27 @@ cfssl print-defaults config > config.json
 cfssl print-defaults csr > csr.json
 
 可以创建config文件和csr文件 查看基本结构
+```
+
+>etcd
+```
+  wget https://github.com/coreos/etcd/releases/download/v3.2.6/etcd-v3.2.6-linux-amd64.tar.gz
+  tar -xvf etcd-v3.2.6-linux-amd64.tar.gz
+  sudo mv etcd-v3.2.6-linux-amd64/etcd* /usr/local/etcd
+```
+calico
+```
+```
+kubernetes
+```
+```
+## 2 创建CA证书
+kubernetes各组件及其依赖的组件需要使用 TLS 证书对通信进行加密，本文档使用 CloudFlare 的 PKI 工具集 [cfssl](https://github.com/cloudflare/cfssl) 来生成 Certificate Authority (CA) 证书和秘钥文件，CA 是自签名的证书，用来签名后续创建的其它 TLS 证书。
+ps：cfssl是kubernetes体系推荐的常用的证书工具，但是此工具还没有找到像openssl支持证书中多个“O”[org]的支持办法。知道的同学欢迎联系我告知一下(万分感谢)。
+
+用户定义
+k8s 具备sudo权限
+
 
 cfssl通常是通过两套配置用的json来定义一套完整的证书体系
 总体config配置以及具体的证书签名CSR配置
@@ -109,12 +119,10 @@ PS:
   -> root-ca </br>
   --> etcd-root-ca 所有和ETCD相关的证书 都由此证书签发</br>
   ----> etcd-server-ca ETCD 每个Node的证书</br>
-  ----> etcd-peer-ca ETCD peer 之间通信的证书</br>
-    ----> etcd-client-flannel-ca </br>
-  ----> etcd-client-calico-ca </br>
-  ----> etcd-client-kube-ca </br>
-  --> network-root-ca </br>
-  ----> network-flannel-ca </br>
+  ----> etcd-peer-ca ETCD peer之间通信的证书</br>
+  ------> etcd-client-flannel-ca flannel作为客户端访问ETCD的集群</br>
+  ------> etcd-client-calico-ca calico作为客户端访问ETCD的集群</br>
+  ------> etcd-client-kubernetes-ca kubernetes作为客户端访问ETCD的集群</br>
   --> kubernetes-root-ca </br>
   ----> kubernetes-client-ca </br>
   ------> kubernetes-client-ca </br>
@@ -126,7 +134,6 @@ PS:
 cat > ./root-ca/root-ca-csr.json <<EOF
 {
   "CN": "root-ca",
-  "hosts": [],
   "key": {
     "algo": "rsa",
     "size": 2048
@@ -148,7 +155,6 @@ cfssl gencert -initca ./root-ca/root-ca-csr.json | cfssljson -bare ./root-ca/roo
 cat > ./etcd-ca/etcd-root-ca-csr.json <<EOF
 {
   "CN": "etcd-root-ca",
-  "hosts": [],
   "key": {
     "algo": "rsa",
     "size": 2048
@@ -177,7 +183,6 @@ cfssl gencert \
 cat > ./kubernetes-ca/kubernetes-root-ca-csr.json <<EOF
 {
   "CN": "kubernetes-root-ca",
-  "hosts": [],
   "key": {
     "algo": "rsa",
     "size": 2048
@@ -201,17 +206,211 @@ cfssl gencert \
     -profile=kubernetes ./kubernetes-ca/kubernetes-root-ca-csr.json \
     | cfssljson -bare ./kubernetes-ca/kubernetes-root-ca
 
-
-
-
-
-
-2 kubernetes 各组件TLS证书和秘钥
-
-
-
+2 集群
 
 3 etcd 高可用集群部署
+在kubernetes生态系统中，很多组件都采用ETCD作为数据存储，这里我们部署一个三个节点的ETCD集群
+
+etcd-host00:10.138.48.164
+etcd-host01:10.138.232.252
+etcd-host02:10.138.24.24
+
+export NODE_NAME=etcd-host0 # 当前部署的机器名称(随便定义，只要能区分不同机器即可)
+export NODE_IP=10.64.3.7 # 当前部署的机器 IP
+export NODE_IPS="10.64.3.7 10.64.3.8 10.66.3.86" # etcd 集群所有机器 IP
+
+# etcd 集群间通信的IP和端口
+export ETCD_NODES=etcd-host0=https://10.64.3.7:2380,etcd-host1=https://10.64.3.8:2380,etcd-host2=https://10.66.3.86:2380
+# 导入用到的其它全局变量：ETCD_ENDPOINTS、FLANNEL_ETCD_PREFIX、CLUSTER_CIDR
+source /root/local/bin/environment.sh
+
+
+
+#----------------------------------------------------------
+
+
+cat > ./etcd-ca/etcd-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "server": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth"
+                ]
+            },
+            "client": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "peer": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+
+
+cat > ./etcd-ca/etcd-server.json <<EOF
+{
+    "CN": "etcd-server",
+    "hosts": ["10.138.48.164","10.138.232.252","10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca-config.json \
+    -profile=server ./etcd-ca/etcd-server.json \
+    | cfssljson -bare ./etcd-ca/etcd-server
+
+#----------------------------------------------------------
+cat > ./etcd-ca/etcd-client.json <<EOF
+{
+    "CN": "etcd-client",
+    "hosts": ["10.138.48.164","10.138.232.252","10.138.24.24","10.138.232.140"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca-config.json \
+    -profile=client ./etcd-ca/etcd-client.json \
+    | cfssljson -bare ./etcd-ca/etcd-client
+
+#----------------------------------------------------------
+cat > ./etcd-ca/etcd-peer-00.json <<EOF
+{
+    "CN": "etcd-peer-00",
+    "hosts": ["10.138.48.164"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-00.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-00
+
+#----------------------------------------------------------
+cat > ./etcd-ca/etcd-peer-01.json <<EOF
+{
+    "CN": "etcd-peer-01",
+    "hosts": ["10.138.232.252"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-01.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-01
+
+#----------------------------------------------------------
+cat > ./etcd-ca/etcd-peer-02.json <<EOF
+{
+    "CN": "etcd-peer-02",
+    "hosts": ["10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-02.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-02
+
+拷贝密钥对到所有的节点
+
+配置ETCD 启动配置文件
+
+
 
 4 配置master节点
 
