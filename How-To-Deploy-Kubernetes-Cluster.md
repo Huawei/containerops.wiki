@@ -103,3 +103,481 @@ ps：cfssl是kubernetes体系推荐的常用的证书工具，但是此工具还
 kubernetes中 各组件对POD提供访问能力都要通过SA和AC相关证书的配置来进行身份控制，具体机制细节明确后补充此部分
 
 ```
+### 2.1 使用CFSSL 创建所有CA证书
+
+> cfssl 生成初始根证书 需要配置 CSR json文件。
+通过初始根证书生成其他子证书通常是通过子证书profile config json文件和子证书 CSR 配置 json文件来定义
+
+#### 创建整个集群的root证书
+```
+cat > ./root-ca/root-ca-csr.json <<EOF
+{
+  "CN": "root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+cfssl gencert -initca ./root-ca/root-ca-csr.json | cfssljson -bare ./root-ca/root-ca
+```
+#### 创建ETCD和kubernetes各自的二层root证书profile config json
+```
+cat > ./root-ca/root-ca-config.json <<EOF
+{
+  "signing":{
+    "default":{
+      "expiry":"43800h"
+    },
+    "profiles":{
+      "etcd":{
+        "expiry":"43800h",
+        "usages":[
+          "signing",
+          "key encipherment",
+          "server auth",
+          "client auth"
+        ]
+      },
+      "kubernetes":{
+        "expiry":"43800h",
+        "usages":[
+          "signing",
+          "key encipherment",
+          "server auth",
+          "client auth"
+        ]
+      }
+    }
+  }
+}
+EOF
+```
+* root-ca-config：可以定义多个 profiles，分别指定不同的过期时间、使用场景等参数；后续在签名证书时使用某个 profile；
+* signing：表示该证书可用于签名其它证书；生成的 ca.pem 证书中 CA=TRUE；
+* server auth：表示 client 可以用该 CA 对 server 提供的证书进行验证；
+* client auth：表示 server 可以用该 CA 对 client 提供的证书进行验证；
+
+* PS:
+  * server auth & client auth 就是我们后面进行TLS 双向认证的基础
+  * 在这里只配置 ETCD和kubernetes各自的二级root证书的相关profile，后续的步骤中我们还会使用ETCD和kubernetes相关的二级根证书配合其他profile config json和CSR json来创建不同的子证书。
+
+#### 创建ETCD证书
+生成etcd root ca csr 证书
+```
+cat > ./etcd-ca/etcd-root-ca-csr.json <<EOF
+{
+  "CN": "etcd-root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+cfssl gencert \
+    -ca=./root-ca/root-ca.pem \
+    -ca-key=./root-ca/root-ca-key.pem \
+    -config=./root-ca-config.json \
+    -profile=etcd ./etcd-ca/etcd-root-ca-csr.json \
+    | cfssljson -bare ./etcd-ca/etcd-root-ca
+```
+##### 创建ETCD 所有证书的profile config json
+```
+cat > ./etcd-ca/etcd-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "server": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth"
+                ]
+            },
+            "client": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "peer": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+```
+
+##### 创建ETCD Server端证书
+```
+cat > ./etcd-ca/etcd-server-ca.json <<EOF
+{
+    "CN": "etcd-server",
+    "hosts": ["10.138.48.164","10.138.232.252","10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-config.json \
+    -profile=etcd-server ./etcd-ca/etcd-server-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-server-ca
+```
+"hosts": ["10.138.48.164","10.138.232.252","10.138.24.24"] 此KV配置所有ETCD server 节点的IP or 域名，此证书将应用在所有ETCD Server节点
+##### 创建ETCD Client端证书
+创建ETCD Client端基础证书
+```
+cat > ./etcd-ca/etcd-client-ca.json <<EOF
+{
+    "CN": "etcd-client",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-config.json \
+    -profile=etcd-server ./etcd-ca/etcd-client-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-client-ca
+```
+创建不同组件使用的ETCD Client端证书config profile json
+```
+cat > ./etcd-ca/etcd-ca-client-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "flannel": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "calico": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kubernetes": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kubedns": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+```
+创建flannel组件使用的ETCD Client端证书
+```
+cat > ./etcd-ca/etcd-client-flannel-ca.json <<EOF
+{
+    "CN": "etcd-client-flannel",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-client-ca.pem \
+    -ca-key=./etcd-ca/etcd-client-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-client-config.json \
+    -profile=flannel ./etcd-ca/etcd-client-flannel-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-client-flannel-ca
+```
+
+创建 calico 组件使用的ETCD Client端证书
+```
+cat > ./etcd-ca/etcd-client-calico-ca.json <<EOF
+{
+    "CN": "etcd-client-calico",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-client-ca.pem \
+    -ca-key=./etcd-ca/etcd-client-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-client-config.json \
+    -profile=calico ./etcd-ca/etcd-client-calico-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-client-calico-ca
+```
+
+创建 kubernetes 组件使用的ETCD Client端证书
+```
+cat > ./etcd-ca/etcd-client-kubernetes-ca.json <<EOF
+{
+    "CN": "etcd-client-kubernetes",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-client-ca.pem \
+    -ca-key=./etcd-ca/etcd-client-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-client-config.json \
+    -profile=kubernetes ./etcd-ca/etcd-client-kubernetes-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-client-kubernetes-ca
+```
+
+创建 kubernetes 组件使用的ETCD Client端证书
+```
+cat > ./etcd-ca/etcd-client-kubedns-ca.json <<EOF
+{
+    "CN": "etcd-client-kubedns",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-client-ca.pem \
+    -ca-key=./etcd-ca/etcd-client-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-client-config.json \
+    -profile=kubedns ./etcd-ca/etcd-client-kubedns-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-client-kubedns-ca
+```
+
+##### 创建ETCD Peer证书
+创建Node00 节点 ETCD Peer证书
+```
+cat > ./etcd-ca/etcd-peer-00-ca.json <<EOF
+{
+    "CN": "etcd-peer-00",
+    "hosts": ["10.138.48.164"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-00-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-00-ca
+```
+创建Node01 节点 ETCD Peer证书
+```
+cat > ./etcd-ca/etcd-peer-01-ca.json <<EOF
+{
+    "CN": "etcd-peer-00",
+    "hosts": ["10.138.232.252"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-01-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-01-ca
+```
+
+创建Node02 节点 ETCD Peer证书
+```
+cat > ./etcd-ca/etcd-peer-02-ca.json <<EOF
+{
+    "CN": "etcd-peer-00",
+    "hosts": ["10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./etcd-ca/etcd-root-ca.pem \
+    -ca-key=./etcd-ca/etcd-root-ca-key.pem \
+    -config=./etcd-ca/etcd-ca-config.json \
+    -profile=peer ./etcd-ca/etcd-peer-02-ca.json \
+    | cfssljson -bare ./etcd-ca/etcd-peer-02-ca
+```
+#### 创建Kubernetes证书
+生成kubernetes root ca csr 证书
+
+```
+cat > ./kubernetes-ca/kubernetes-root-ca-csr.json <<EOF
+{
+  "CN": "kubernetes-root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/root-ca.pem \
+    -ca-key=./root-ca/root-ca-key.pem \
+    -config=./ca-config.json \
+    -profile=kubernetes ./kubernetes-ca/kubernetes-root-ca-csr.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-root-ca
+```
+##### 创建Kubernetes Master组件证书
+
+##### 创建Kubernetes Node组件证书
