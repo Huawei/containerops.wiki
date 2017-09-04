@@ -552,7 +552,7 @@ cfssl gencert \
 生成kubernetes root ca csr 证书
 
 ```
-cat > ./kubernetes-ca/kubernetes-root-ca-csr.json <<EOF
+cat > ./kubernetes-ca/kubernetes-root-ca.json <<EOF
 {
   "CN": "kubernetes-root-ca",
   "key": {
@@ -574,10 +574,352 @@ EOF
 cfssl gencert \
     -ca=./root-ca/root-ca.pem \
     -ca-key=./root-ca/root-ca-key.pem \
-    -config=./ca-config.json \
-    -profile=kubernetes ./kubernetes-ca/kubernetes-root-ca-csr.json \
+    -config=./root-ca-config.json \
+    -profile=kubernetes ./kubernetes-ca/kubernetes-root-ca.json \
     | cfssljson -bare ./kubernetes-ca/kubernetes-root-ca
 ```
-##### 创建Kubernetes Master组件证书
 
+配置Kubernetes 组件所用证书的profile config json
+```
+cat > ./kubernetes-ca/kubernetes-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "api-server": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth",
+                    "client auth"
+                ]
+            },
+            "controller-manager": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "scheduler": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kubelet": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kube-proxy": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "admin": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+```
+
+##### 创建Kubernetes Master组件证书
+创建Kubernetes Api-Server 组件证书
+```
+cat > ./kubernetes-ca/kubernetes-api-server-ca.json <<EOF
+{
+  "CN": "kubernetes-api-server-ca",
+  "hosts": [
+    "127.0.0.1",
+    "10.138.232.140",
+    "10.138.48.164",
+    "10.138.232.252",
+    "10.138.24.24",
+    "10.254.0.1",
+    "kubernetes",
+    "kubernetes.default",
+    "kubernetes.default.svc",
+    "kubernetes.default.svc.cluster",
+    "kubernetes.default.svc.cluster.local"
+  ],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=api-server ./kubernetes-ca/kubernetes-api-server-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-api-server-ca
+```
+注意：
+  配置hosts字段中指定授权使用该证书的IP和域名列表，因为现在要生成的证书需要被Kubernetes Master集群各个节点使用，所以这里指定了各个节点的IP和hostname。 另外，我们为了实现kube-apiserver的高可用，我们将在其前面部署一个高可用的负载均衡器，其他组件，通过这个负载均衡器和apiserver进行通信，因此这里在证书请求配置的hosts字段中还要加上这个负载均衡器的IP地址(10.138.232.140)。 同时还要指定集群内部kube-apiserver的多个域名和IP地址10.254.0.1(后边kube-apiserver-service-cluster-ip-range=10.254.0.0/16参数的指定网段的第一个IP)。
+
+创建Kubernetes controller-manager客户端访问Api-Server所需的证书和私钥。 controller-manager证书的签名请求配置kubernetes-controller-manager-ca.json：
+```
+cat > ./kubernetes-ca/kubernetes-controller-manager-ca.json <<EOF
+{
+  "CN": "system:kube-controller-manager",
+  "hosts": [
+    "10.138.232.140",
+    "10.138.48.164",
+    "10.138.232.252"
+  ],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:kube-controller-manager",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=controller-manager ./kubernetes-ca/kubernetes-controller-manager-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-controller-manager-ca
+```
+
+api-server将提取CN作为客户端的用户名，这里是system:kube-controller-manager。Kubernetes api-server预定义的 RBAC使用的ClusterRoleBindings system:kube-controller-manager将用户system:kube-controller-manager与ClusterRole system:kube-controller-manager绑定。
+
+
+
+创建Kubernetes scheduler客户端访问Api-Server所需的证书和私钥。 scheduler证书的签名请求配置kubernetes-scheduler-ca.json：
+```
+cat > ./kubernetes-ca/kubernetes-scheduler-ca.json <<EOF
+{
+  "CN": "system:kube-scheduler",
+  "hosts": [
+    "10.138.232.140",
+    "10.138.48.164",
+    "10.138.232.252"
+  ],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:kube-scheduler",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=scheduler ./kubernetes-ca/kubernetes-scheduler-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-scheduler-ca
+```
+
+api-server将提取CN作为客户端的用户名，这里是system:kube-scheduler。Kubernetes api-server预定义的 RBAC使用的ClusterRoleBindings system:kube-scheduler将用户system:kube-scheduler与ClusterRole system:kube-scheduler绑定。
 ##### 创建Kubernetes Node组件证书
+
+创建Kubernetes kubelet 客户端访问Api-Server所需的证书和私钥。 kubelet 证书的签名请求配置 kubernetes-kubelet-ca.json：
+```
+cat > ./kubernetes-ca/kubernetes-kubelet-node00-ca.json <<EOF
+{
+  "CN": "system:node:node00",
+  "hosts": [],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:nodes",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=kubelet ./kubernetes-ca/kubernetes-kubelet-node00-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-kubelet-node00-ca
+```
+
+```
+cat > ./kubernetes-ca/kubernetes-kubelet-node01-ca.json <<EOF
+{
+  "CN": "system:node:node01",
+  "hosts": [],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:nodes",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=kubelet ./kubernetes-ca/kubernetes-kubelet-node01-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-kubelet-node01-ca
+```
+
+
+```
+cat > ./kubernetes-ca/kubernetes-kubelet-node02-ca.json <<EOF
+{
+  "CN": "system:node:node02",
+  "hosts": [],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:nodes",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=kubelet ./kubernetes-ca/kubernetes-kubelet-node02-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-kubelet-node02-ca
+```
+上面我们创建了三个 Node 节点的 kubelet 证书，请注意CN为用户名，使用system:node:<node-name>，每个 Node节点的名字通常是 hostname， 建议与 hostname保持一致(需要验证)
+O为用户组，Kubernetes RBAC定义了ClusterRoleBinding将Group system:nodes和ClusterRole system:node关联。
+
+
+创建Kubernetes kube-proxy 客户端访问Api-Server所需的证书和私钥。 kube-proxy 证书的签名请求配置 kubernetes-kube-proxy-ca.json：
+```
+cat > ./kubernetes-ca/kubernetes-kube-proxy-ca.json <<EOF
+{
+  "CN": "system:kube-proxy",
+  "hosts": [],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:kube-proxy",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=kube-proxy ./kubernetes-ca/kubernetes-kube-proxy-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-kube-proxy-ca
+```
+CN 指定该证书的 User为 system:kube-proxy。Kubernetes RBAC定义了ClusterRoleBinding将system:kube-proxy用户与system:node-proxier 角色绑定。system:node-proxier具有kube-proxy组件访问ApiServer的相关权限。
+
+##### 创建Kubernetes Admin管理证书
+
+创建Kubernetes kube-proxy 客户端访问Api-Server所需的证书和私钥。 kube-proxy 证书的签名请求配置 kubernetes-kube-proxy-ca.json：
+```
+cat > ./kubernetes-ca/kubernetes-admin-ca.json <<EOF
+{
+  "CN": "kubernetes-admin",
+  "hosts": [
+  "10.138.232.140",
+  "10.138.48.164",
+  "10.138.232.252",
+  "10.138.24.24"
+  "...其他需要管理访问api-server的admin地址或者域名"
+  ],
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "system:masters",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert \
+    -ca=./root-ca/kubernetes-root-ca.pem \
+    -ca-key=./root-ca/kubernetes-root-ca-key.pem \
+    -config=./kubernetes-ca-config.json \
+    -profile=kube-proxy ./kubernetes-ca/kubernetes-kube-proxy-ca.json \
+    | cfssljson -bare ./kubernetes-ca/kubernetes-kube-proxy-ca
+```
+api-server将提取CN作为客户端的用户名，这里是kubernetes-admin，将提取O作为用户所属的组，这里是system:master。 kube-apiserver预定义了一些 RBAC使用的ClusterRoleBindings，例如 cluster-admin将组system:masters与 ClusterRole cluster-admin绑定，而cluster-admin拥有访问api-server的所有权限，因此kubernetes-admin这个用户将作为集群的超级管理员。(需要进一步验证 RBAC 和 CA证书中 CN O 的关系)
