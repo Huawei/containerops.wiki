@@ -22,16 +22,20 @@
 * kubedns、dashboard、heapster (influxdb、grafana)、EFK (elasticsearch、fluentd、kibana) 插件
 
 节点配置如下
+
+```
 Proxy: 10.138.232.140  (部署HAProxy)
 Node00: 10.138.48.164  (etcd master node docker Calico)
 Node01: 10.138.232.252 (etcd master node docker Calico)
 Node02: 10.138.24.24   (etcd master node docker Calico)
+```
 
 规划以下集群 相关配置：
 
+```
 # TLS Bootstrapping 使用的 Token，可以使用命令 head -c 16 /dev/urandom | od -An -t x | tr -d ' ' 生成
 BOOTSTRAP_TOKEN="dec0ac166ff2dbf8eab068ca47decaa4"
-```
+
 # 建议用 未用的网段 来定义服务网段和 Pod 网段 (需要进一步细化 服务网段、POD网段、外部访问之间的关系)
 
 # 服务网段 (Service CIDR），部署前路由不可达，部署后集群内使用 IP:Port 可达
