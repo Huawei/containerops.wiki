@@ -27,6 +27,38 @@ Node00: 10.138.48.164  (etcd master node docker Calico)
 Node01: 10.138.232.252 (etcd master node docker Calico)
 Node02: 10.138.24.24   (etcd master node docker Calico)
 
+规划以下集群 相关配置：
+
+# TLS Bootstrapping 使用的 Token，可以使用命令 head -c 16 /dev/urandom | od -An -t x | tr -d ' ' 生成
+BOOTSTRAP_TOKEN="dec0ac166ff2dbf8eab068ca47decaa4"
+```
+# 建议用 未用的网段 来定义服务网段和 Pod 网段 (需要进一步细化 服务网段、POD网段、外部访问之间的关系)
+
+# 服务网段 (Service CIDR），部署前路由不可达，部署后集群内使用 IP:Port 可达
+SERVICE_CIDR="10.254.0.0/16"
+
+# POD 网段 (Cluster CIDR），部署前路由不可达，**部署后**路由可达 (网络插件 保证)
+CLUSTER_CIDR="172.30.0.0/16"
+
+# 服务端口范围 (NodePort Range)
+NODE_PORT_RANGE="8400-9000"
+
+# etcd 集群服务地址列表 (配置ETCD集群、ETCD自身的gRPC代理，HAProxy代理，ETCD集群外部一律通过HAProxy访问)
+# ETCD_ENDPOINTS="https://10.138.48.164:2379,https://10.138.232.252:2379,https://10.138.24.24:2379"
+ETCD_ENDPOINTS="https://10.138.232.140:19999"
+
+
+# kubernetes 网络配置前缀
+NETWORK_PLUGIN_ETCD_PREFIX="/kubernetes/network"
+
+# kubernetes 服务 IP (预分配，一般是 SERVICE_CIDR 中第一个IP)
+CLUSTER_KUBERNETES_SVC_IP="10.254.0.1"
+
+# 集群 DNS 服务 IP (从 SERVICE_CIDR 中预分配)
+CLUSTER_DNS_SVC_IP="10.254.0.2"
+# 集群 DNS 域名
+CLUSTER_DNS_DOMAIN="cluster.local."
+```
 ### 1.2 安装包下载
 
 > cfssl
@@ -923,3 +955,338 @@ cfssl gencert \
     | cfssljson -bare ./kubernetes-ca/kubernetes-kube-proxy-ca
 ```
 api-server将提取CN作为客户端的用户名，这里是kubernetes-admin，将提取O作为用户所属的组，这里是system:master。 kube-apiserver预定义了一些 RBAC使用的ClusterRoleBindings，例如 cluster-admin将组system:masters与 ClusterRole cluster-admin绑定，而cluster-admin拥有访问api-server的所有权限，因此kubernetes-admin这个用户将作为集群的超级管理员。(需要进一步验证 RBAC 和 CA证书中 CN O 的关系)
+
+## 配置ETCD 集群
+规划ETCD 数据目录(etcd集群token 用于区分在同一台host上安装多套etcd 集群的情况,配合--name 配置)，ETCD集群数据持久化保存，目录混乱会不能正常启动。
+/var/lib/etcd/[etcd集群token]/[etcd member name]
+
+使用下面的配置启动ETCD。注意：请根据自己的IP和配置的ETCD name 来进行修改
+```
+
+cat > ./etcd-config/etcd-config-node00.yml <<EOF
+
+# This is the configuration file for the etcd server.
+
+# Human-readable name for this member.
+name: 'etcd-00'
+
+# Path to the data directory.
+data-dir: '/var/lib/etcd/dec0ac166ff2dbf8eab068ca47decaa4/etcd-00'
+
+# Path to the dedicated wal directory.
+wal-dir: '/var/lib/etcd/dec0ac166ff2dbf8eab068ca47decaa4/etcd-00/wal-dir'
+
+# Number of committed transactions to trigger a snapshot to disk.
+snapshot-count: 10000
+
+# Time (in milliseconds) of a heartbeat interval.
+heartbeat-interval: 100
+
+# Time (in milliseconds) for an election to timeout.
+election-timeout: 1000
+
+# Raise alarms when backend size exceeds the given quota. 0 means use the
+# default quota.
+quota-backend-bytes: 0
+
+# 提供本ETCD节点和其他Peer member之间通信的IP和端口多个可以用逗号分开。
+listen-peer-urls: https://10.138.48.164:2380
+
+# 提供本ETCD节点监听客户端请求的URL列表，多个可以用逗号分开。
+listen-client-urls: https://10.138.48.164:2379
+
+# Maximum number of snapshot files to retain (0 is unlimited).
+max-snapshots: 5
+
+# Maximum number of wal files to retain (0 is unlimited).
+max-wals: 5
+
+# Comma-separated white list of origins for CORS (cross-origin resource sharing).
+cors:
+
+# List of this member's peer URLs to advertise to the rest of the cluster.
+# The URLs needed to be a comma-separated list.
+#此ETCD member 所在集群的peer网址列表，以向集群的其余节点进行通告。多个URL以逗号分隔。
+initial-advertise-peer-urls: https://10.138.48.164:2380,https://10.138.232.252:2380,https://10.138.24.24:2380
+
+＃广播给其他ETCD member、proxy成员的客户端URL的列表，多个URL以逗号分隔。请不要设置为localhost。
+advertise-client-urls: https://10.138.48.164:2379
+
+# Discovery URL used to bootstrap the cluster.
+discovery:
+
+# Valid values include 'exit', 'proxy'
+discovery-fallback: 'proxy'
+
+# HTTP proxy to use for traffic to discovery service.
+discovery-proxy:
+
+# DNS domain used to bootstrap initial cluster.
+discovery-srv:
+
+# Initial cluster configuration for bootstrapping.
+#初始集群节点 member name & peer url 的对应关系描述
+initial-cluster: 'etcd-00=https://10.138.48.164:2380,etcd-01=https://10.138.232.252:2380,etcd-02=https://10.138.24.24:2380'
+
+# Initial cluster token for the etcd cluster during bootstrap.
+#引导etcd集群的初始集群令牌，防止网络环境中其他ETCD集群之间引导配置混乱。
+initial-cluster-token: 'etcd-cluster-dec0ac166ff2dbf8eab068ca47decaa4'
+
+# Initial cluster state ('new' or 'existing').
+#初始群集状态('new' or 'existing')
+initial-cluster-state: 'new'
+
+# Reject reconfiguration requests that would cause quorum loss.
+strict-reconfig-check: false
+
+# Accept etcd V2 client requests
+enable-v2: true
+
+# Enable runtime profiling data via HTTP server
+enable-pprof: true
+
+# Valid values include 'on', 'readonly', 'off'
+proxy: 'off'
+
+# Time (in milliseconds) an endpoint will be held in a failed state.
+proxy-failure-wait: 5000
+
+# Time (in milliseconds) of the endpoints refresh interval.
+proxy-refresh-interval: 30000
+
+# Time (in milliseconds) for a dial to timeout.
+proxy-dial-timeout: 1000
+
+# Time (in milliseconds) for a write to timeout.
+proxy-write-timeout: 5000
+
+# Time (in milliseconds) for a read to timeout.
+proxy-read-timeout: 0
+
+client-transport-security:
+
+
+  # Path to the client server TLS cert file.
+  配置TLS的客户端验证服务器的证书
+  cert-file:
+
+  # Path to the client server TLS key file.
+  配置TLS的客户端验证服务器的证书Key
+  key-file:
+
+  # Enable client cert authentication.
+  打开客户端证书验证,客户端证书必须是trusted-ca-file签署的相关可信证书
+  client-cert-auth: true
+
+  # Path to the client server TLS trusted CA key file.
+  验证客户端证书的CA可信证书
+  trusted-ca-file:
+
+  # Client TLS using generated certificates
+  auto-tls: false
+
+peer-transport-security:
+
+
+  # Path to the peer server TLS cert file.
+  cert-file:
+
+  # Path to the peer server TLS key file.
+  key-file:
+
+  # Enable peer client cert authentication.
+  client-cert-auth: false
+
+  # Path to the peer server TLS trusted CA key file.
+  trusted-ca-file:
+
+  # Peer TLS using generated certificates.
+  auto-tls: false
+
+# Enable debug-level logging for etcd.
+debug: false
+
+# Specify a particular log level for each etcd package (eg: 'etcdmain=CRITICAL,etcdserver=DEBUG'.
+log-package-levels:
+
+# Force to create a new one member cluster.
+force-new-cluster: false
+EOF
+
+etcd --config-file ./etcd-config/etcd-config-node00.yml
+```
+
+>(补充验证ETCD gRPC proxy 环节)
+
+>(如果需要使用flannel 补充 ETCD普通Proxy 环节，因为flannel 还不支持ETCD v3)
+
+>(补充验证ETCD 集群细节)
+
+## 配置Kubernetes Master HA
+
+> 部署的Master节点集群由Node00, Node01, Node02 三个节点组成，每个节点上部署kube-apiserver,kube-controller-manager,kube-scheduler三个核心组件。 kube-apiserver的3个实例同时提供服务，在其前端部署一个高可用的负载均衡器作为kube-apiserver的地址。 kube-controller-manager和kube-scheduler也是各自3个实例，在同一时刻只能有1个实例工作，这个实例通过选举产生。
+
+```
+(下面这些在二进制准备和证书准备时 全部弄好)
+将前面生成的 ca.pem, apiserver-key.pem, apiserver.pem, admin.pem, admin-key.pem, controller-manager.pem, controller-manager-key.pem, scheduler-key.pem, scheduler.pem拷贝到各个节点的/etc/kubernetes/pki目录下：
+
+mkdir -p /etc/kubernetes/pki
+cp {ca.pem,apiserver-key.pem,apiserver.pem,admin.pem, admin-key.pem, controller-manager.pem, controller-manager-key.pem,scheduler-key.pem, scheduler.pem} /etc/kubernetes/pki
+
+将Kubernetes二进制包解压后kubernetes/server/bin中的kube-apiserver,kube-controller-manager,kube-scheduler,kubectl,kube-proxy,kubelet拷贝到各节点的/usr/local/bin目录中：
+
+cp {kube-apiserver,kube-controller-manager,kube-scheduler,kubectl,kube-proxy,kubelet} /usr/local/bin/
+```
+
+kube-apiserver 启动命令：
+```
+#cat > ./start-kube-apiserver.sh <<EOF
+
+./bin/kubernetes/server/kube-apiserver \
+--apiserver-count=3 \
+--advertise-address=${INTERNAL_IP} \
+--etcd-servers=${ETCD_ENDPOINTS} \
+--etcd-cafile=/opt/ca/root-ca/root-ca.pem \
+--etcd-certfile=/opt/ca/etcd-ca/etcd-client.pem \
+--etcd-keyfile=/opt/ca/etcd-ca/etcd-client-key.pem \
+--storage-backend=etcd3 \
+--experimental-bootstrap-token-auth=true \
+--token-auth-file=/opt/ca/bin/kubernetes/${kube_bootstrap_tokens_filename} \
+--authorization-mode=RBAC \
+--kubelet-https=true \
+--service-cluster-ip-range=${SERVICE_CIDR} \
+--service-node-port-range=${NODE_PORT_RANGE} \
+--tls-cert-file=./kubernetes-ca/kubernetes-api-server.pem \
+--tls-private-key-file=./kubernetes-ca/kubernetes-api-server-key.pem \
+--client-ca-file=./root-ca/root-ca.pem \
+--service-account-key-file=./root-ca/root-ca-key.pem \
+--allow-privileged=true \
+--enable-swagger-ui=true \
+--admission-control=NamespaceLifecycle,LimitRanger,ServiceAccount,PersistentVolumeLabel,DefaultStorageClass,ResourceQuota,DefaultTolerationSeconds \
+--audit-log-maxage=30 \
+--audit-log-maxbackup=3 \
+--audit-log-maxsize=100 \
+--audit-log-path=/var/log/kubernetes/audit.log \
+--v=0
+
+#EOF
+```
+
+> 补充使用HAProxy 来对kube-apiserver 进行负载均衡的配置
+
+> 为 kube-controller-manager 和 kube-scheduler 准备作为client 与 kube-apiserver 进行通信使用的kube-config
+
+
+* 配置 kube-controller-manager 访问 kube-apiserver 的配置文件
+```
+export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
+
+./bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+--client-certificate="/opt/ca/kubernetes-ca/kubernetes-controller-manager.pem" \
+--client-key="/opt/ca/kubernetes-ca/kubernetes-controller-manager-key.pem" \
+--server="${KUBE_APISERVER_PROXY}" \
+--embed-certs=true \
+--kubeconfig=controller-manager.conf
+
+
+# set-cluster
+./bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+--embed-certs=true \
+--server=${KUBE_APISERVER_PROXY} \
+--kubeconfig=controller-manager.conf
+
+# set-credentials
+./bin/kubernetes/client/kubectl config set-credentials system:kube-controller-manager \
+--client-certificate="/opt/ca/kubernetes-ca/kubernetes-controller-manager.pem" \
+--client-key="/opt/ca/kubernetes-ca/kubernetes-admin-controller-manager.pem" \
+--embed-certs=true \
+--kubeconfig=controller-manager.conf
+
+# set-context
+./bin/kubernetes/client/kubectl config set-context system:kube-controller-manager@kubernetes \
+--cluster=kubernetes \
+--user=system:kube-controller-manager \
+--kubeconfig=controller-manager.conf
+
+
+# set default context
+./bin/kubernetes/client/kubectl config use-context system:kube-controller-manager@kubernetes --kubeconfig=controller-manager.conf
+
+```
+
+* kube-controller-manager 的启动配置
+```
+kube-controller-manager \
+--logtostderr=true \
+--v=0 \
+--master=${KUBE_APISERVER} \
+--kubeconfig=/etc/kubernetes/controller-manager.conf \
+--cluster-name=kubernetes \
+--cluster-signing-cert-file=/etc/kubernetes/pki/ca.pem \
+--cluster-signing-key-file=/etc/kubernetes/pki/ca-key.pem \
+--service-account-private-key-file=/etc/kubernetes/pki/ca-key.pem \
+--root-ca-file=/etc/kubernetes/pki/ca.pem \
+--insecure-experimental-approve-all-kubelet-csrs-for-group=system:bootstrappers \
+--use-service-account-credentials=true \
+--service-cluster-ip-range=10.96.0.0/12 \
+--cluster-cidr=10.244.0.0/16 \
+--allocate-node-cidrs=true \
+--leader-elect=true \
+--controllers=*,bootstrapsigner,tokencleaner
+```
+
+* 配置 kube-scheduler 访问 kube-apiserver 的配置文件
+```
+export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
+
+./bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+--client-certificate="/opt/ca/kubernetes-ca/kubernetes-scheduler-ca.pem" \
+--client-key="/opt/ca/kubernetes-ca/kubernetes-scheduler-ca.pem" \
+--server="${KUBE_APISERVER_PROXY}" \
+--embed-certs=true \
+--kubeconfig=scheduler.conf
+
+
+# set-cluster
+./bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+--embed-certs=true \
+--server=${KUBE_APISERVER_PROXY} \
+--kubeconfig=scheduler.conf
+
+# set-credentials
+./bin/kubernetes/client/kubectl config set-credentials system:kube-scheduler \
+--client-certificate="/opt/ca/kubernetes-ca/kubernetes-scheduler.pem" \
+--client-key="/opt/ca/kubernetes-ca/kubernetes-scheduler-key.pem" \
+--embed-certs=true \
+--kubeconfig=scheduler.conf
+
+# set-context
+./bin/kubernetes/client/kubectl config set-context system:kube-scheduler@kubernetes \
+--cluster=kubernetes \
+--user=system:kube-scheduler \
+--kubeconfig=scheduler.conf
+
+
+# set default context
+./bin/kubernetes/client/kubectl \
+config use-context system:kube-scheduler@kubernetes \
+--kubeconfig=controller-manager.conf
+
+```
+
+* kube-scheduler 的启动配置
+
+```
+./bin/kubernetes/server/kube-scheduler \
+--logtostderr=true \
+--v=0 \
+--master=${kube_api_server_proxy} \
+--kubeconfig=/opt/ca/bin/kubernetes/scheduler.conf \
+--leader-elect=true
+```
+
+## 配置 Kubernetes Node 节点
