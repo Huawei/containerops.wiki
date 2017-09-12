@@ -20,32 +20,37 @@
 
 整体集群设计规划
 ```
-                                                                            ┌───────────────────────────┐                                                                          
-                             ┌─────────────────────────────────────────────▶│          HAProxy          │◀───────────────────────────────────────────┐                             
-                             │                                              └────────────▲──────────────┘                                            │                             
-                             │                                                           │                                                           │                             
-                             │                                                           │                                                           │                             
-                             │                                                           │                                                           │                             
-┌─────────────────────────────────────────────────────────┐ ┌─────────────────────────────────────────────────────────┐ ┌─────────────────────────────────────────────────────────┐
-│┌──────────────┐ ┌──────────────┐ ┌──────────────────┐   │ │┌──────────────┐┌──────────────┐ ┌──────────────────┐    │ │┌──────────────┐┌──────────────┐ ┌──────────────────┐    │
-││    ETCD00    │ │  ETCD-Proxy  │ │ ETCD-gRPC-Proxy  │   │ ││    ETCD00    ││  ETCD-Proxy  │ │ ETCD-gRPC-Proxy  │    │ ││    ETCD00    ││  ETCD-Proxy  │ │ ETCD-gRPC-Proxy  │    │
-│└──────────────┘ └──────────────┘ └──────────────────┘   │ │└──────────────┘└──────────────┘ └──────────────────┘    │ │└──────────────┘└──────────────┘ └──────────────────┘    │
-│┌──────────────┐┌───────────────────────┐┌──────────────┐│ │┌──────────────┐┌───────────────────────┐┌──────────────┐│ │┌──────────────┐┌───────────────────────┐┌──────────────┐│
-││kube-apiserver││kube-controller-manager││kube-scheduler││ ││kube-apiserver││kube-controller-manager││kube-scheduler││ ││kube-apiserver││kube-controller-manager││kube-scheduler││
-││      00      ││          00           ││      00      ││ ││      00      ││          00           ││      00      ││ ││      00      ││          00           ││      00      ││
-│└──────────────┘└───────────────────────┘└──────────────┘│ │└──────────────┘└───────────────────────┘└──────────────┘│ │└──────────────┘└───────────────────────┘└──────────────┘│
-│┌──────────────┐┌──────────────┐                         │ │┌──────────────┐┌──────────────┐                         │ │┌──────────────┐┌──────────────┐                         │
-││   kubelet    ││  kube-proxy  │                         │ ││   kubelet    ││  kube-proxy  │                         │ ││   kubelet    ││  kube-proxy  │                         │
-││      00      ││      00      │                         │ ││      00      ││      00      │                         │ ││      00      ││      00      │                         │
-│└──────────────┘└──────────────┘                         │ │└──────────────┘└──────────────┘                         │ │└──────────────┘└──────────────┘                         │
-└─────────────────────────────────────────────────────────┘ └─────────────────────────────────────────────────────────┘ └─────────────────────────────────────────────────────────┘
+
+                      ┌─────────────────────────────────────────────────────────────────────────┐                    
+                      │                             10.138.232.140                              │                    
+                      │                                 HAProxy                                 │                    
+                      └──▲─────────────────────────────────▲────────────────────────────────▲───┘                    
+                         │                                 │                                │                        
+                         │        ┌────────────────────────┴────────────────────────┐       │                        
+                         │        │                  10.138.48.164                  │       │                        
+                         │        │┌──────────────┐┌──────────────┐┌──────────────┐ │       │                        
+                         │        ││     ETCD     ││  kubernetes  ││  kubernetes  │ │       │                        
+                         │        ││              ││    master    ││     node     │ │       │                        
+                         │        │└──────────────┘└──────────────┘└──────────────┘ │       │                        
+                         │        └─────────────────────────────────────────────────┘       │                        
+┌────────────────────────┴────────────────────────┐               ┌─────────────────────────┴───────────────────────┐
+│                 10.138.232.252                  │               │                  10.138.24.24                   │
+│┌──────────────┐┌──────────────┐┌──────────────┐ │               │┌──────────────┐┌──────────────┐┌──────────────┐ │
+││     ETCD     ││  kubernetes  ││  kubernetes  │ │               ││     ETCD     ││  kubernetes  ││  kubernetes  │ │
+││              ││    master    ││     node     │ │               ││              ││    master    ││     node     │ │
+│└──────────────┘└──────────────┘└──────────────┘ │               │└──────────────┘└──────────────┘└──────────────┘ │
+└─────────────────────────────────────────────────┘               └─────────────────────────────────────────────────┘
+
 ```
 在整个集群的搭建上我们规划采用四台HOST主机，具体如下
 
-* Host-00: 对外部访问Kubernetes集群(目前只Proxy kube-apiserver访问)进行反向代理负载均衡。对于负载均衡集群本身的HA后续文章我们将单独讨论。
-* Host-01: ETCD集群Node、Kubernetes Master Node, Kubernetes Work Node (Docker, Flannel or Calico)
-* Host-02: ETCD集群Node、Kubernetes Master Node, Kubernetes Work Node (Docker, Flannel or Calico)
-* Host-03: ETCD集群Node、Kubernetes Master Node, Kubernetes Work Node (Docker, Flannel or Calico)
+* Host-00: 对外部访问Kubernetes集群(目前只Proxy kube-apiserver 访问)进行反向代理负载均衡。对于负载均衡集群本身的HA后续文章我们将单独讨论。
+* Host-01: ETCD Server 、Kubernetes Master, Kubernetes  Node
+* Host-02: ETCD Server 、Kubernetes Master, Kubernetes  Node
+* Host-03: ETCD Server 、Kubernetes Master, Kubernetes  Node
+
+> Kubernetes Master: kube-apiserver, kube-controller-manager, kube-scheduler
+> Kubernetes Node: kubelet, kube-proxy, Docker, Flannel or Calico
 
 IP地址规划如下:
 * Host-00: 10.138.232.140
@@ -53,9 +58,231 @@ IP地址规划如下:
 * Host-02: 10.138.232.252
 * Host-03: 10.138.24.24
 
-在实际部署当中 可以根据需要 将不同的Node 部署在更多的Host里面。
+在实际部署当中，可以根据需要将不同的服务部署在更多的Host里面。
 
-ETCD总体结构
+### CA 证书规划
+
+我们对整个Kubernetes集群创建一套完全独立的证书进行TLS验证，
+* 证书的规划直接和整个集群的各种服务紧密结合我们将根据不同服务来划分证书的生成方案
+* Kubernetes 1.6以后已经采用RBAC模型来管理系统角色权限，在生成 Kubernetes 证书时我们将依赖Kubernetes RBAC模型来讨论
+```
+          ┌──────────────────┐          
+          │ Cluster Root CA  │          
+          └───┬─────────┬────┘          
+              │         │               
+┌─────────────▼────┐┌───▼──────────────┐
+│   ETCD Root CA   ││Kubernetes Root CA│
+└──────────────────┘└──────────────────┘
+```
+* 整个集群，我们设计一个 Cluster Root CA 根证书来作为整个集群所有子证书的签发依据
+* Cluster Root CA 直接签发 ETCD Root CA 和 Kubernetes Root CA
+* ETCD Root CA 将负责所有和ETCD 相关的Server Peer Client CA证书签发
+* Kubernetes Root CA 将负责所有 Kubernetes集群(Master、Node)证书的签发
+
+>注意，Kubernetes 集群很多组件严重依赖ETCD 都需要使用ETCD Client CA来进行ETCD 访问
+
+ETCD CA 体系
+
+```
+                   ┌────────────────────┐                 
+                   │       ETCD01       │                 
+                   │ 10.138.48.164:2379 │                 
+                   │                    │                 
+                   └─▲────────────────▲─┘                 
+                 ┌───┴──┐         ┌───┴──┐                
+                 │ peer │         │ peer │                
+                 └───┬──┘         └───┬──┘                
+┌────────────────────▼┐              ┌▼──────────────────┐
+│       ETCD02        │   ┌──────┐   │      ETCD03       │
+│ 10.138.232.252:2379 ◀───┤ peer ├───▶ 10.138.24.24:2379 │
+│                     │   └──────┘   │                   │
+└─────────────────────┘              └───────────────────┘
+
+```
+> 在三台host主机上部署ETCD集群，ETCD需要三个Server节点之间进行Peer通信。我们首先为ETCD server和 peer 分配CA
+
+```
+┌───────────────────────────────────────────────────────────┐    
+│                       ETCD Root CA                        │    
+└──────┬──────────────────────┬───────────────────────┬─────┘    
+       │                      │                       │          
+       │                      │                       │          
+┌─────────▼──────────┐ ┌─────────▼──────────┐ ┌──────────▼─────────┐
+│   ETCD Server CA   │ │   ETCD Server CA   │ │   ETCD Server CA   │
+│   10.138.48.164    │ │   10.138.232.252   │ │    10.138.24.24    │
+└────────────────────┘ └────────────────────┘ └────────────────────┘
+```
+首先通过ETCD Root CA为三个ETCD Server分配CA，此CA用于向ETCD Client提供ETCD Server合法性的认证
+
+生成脚本如下:
+```
+shell
+```
+
+
+通过ETCD Root CA为ETCD 之间的Peer分配CA，此CA用于ETCD 各member之间进行提供合法性认证
+
+```
+           ┌─────────────────────────────────────────────┐          
+           │                ETCD Root CA                 │          
+           └────┬────────────────┬─────────────────┬─────┘          
+                │                │                 │                
+                │                │                 │                
+┌───────────────▼────┐ ┌─────────▼──────────┐ ┌────▼───────────────┐
+│    ETCD Peer CA    │ │    ETCD Peer CA    │ │    ETCD Peer CA    │
+│   10.138.48.164    │ │   10.138.232.252   │ │    10.138.24.24    │
+└────────────────────┘ └────────────────────┘ └────────────────────┘
+```
+生成脚本如下:
+```
+shell
+```
+
+
+通过ETCD Root CA签发 ETCD Client Parent CA，通过ETCD Client Parent CA，签发所有的ETCD client CA提供 ETCD Server 验证 Client 端合法性认证
+```
+                         ┌─────────────────────────────────────────────┐                            
+                         │                ETCD Root CA                 │                            
+                         └───────────────────────┬─────────────────────┘                            
+   ┌─────────────────────────────────────────────▼──────────────────────────────────────────────┐   
+   │                                   ETCD Client Parent CA                                    │   
+   └─────┬───────────────────┬───────────────────┬───────────────────┬───────────────────┬──────┘   
+┌────────▼─────────┐┌────────▼─────────┐┌────────▼─────────┐┌────────▼─────────┐┌────────▼─────────┐
+│     Flannel      ││      Calico      ││    Kubernetes    ││     KubeDNS      ││  Other General   │
+│  ETCD Client CA  ││  ETCD Client CA  ││  ETCD Client CA  ││  ETCD Client CA  ││  ETCD Client CA  │
+└──────────────────┘└──────────────────┘└──────────────────┘└──────────────────┘└──────────────────┘
+
+```
+生成脚本如下:
+```
+shell
+```
+
+### 生成 Kubernetes 相关证书
+
+#### 生成 Kubernetes kube-apiserver 证书
+```
+        ┌─────────────────────────────────────────────┐       
+        │             Kubernetes Root CA              │       
+        └─────┬───────────────┬────────────────┬──────┘       
+              │               │                │              
+┌─────────────▼────┐ ┌────────▼─────────┐ ┌────▼─────────────┐
+│ Kube-apiserve CA │ │ Kube-apiserve CA │ │ Kube-apiserve CA │
+│  10.138.48.164   │ │  10.138.232.252  │ │   10.138.24.24   │
+└──────────────────┘ └──────────────────┘ └──────────────────┘
+```
+通过Kubernetes Root CA为 Kubernetes 的所有 Kube-apiserve 生成生成证书
+
+生成脚本如下:
+```
+shell
+```
+
+* Kube-apiserver 要通过HAProxy进行负载均衡，在每个 Kube-apiserver 的证书中需要包含 HAProxy 访问 Kube-apiserver。
+* 这里我们没有考虑 proxy 本身的高可用，以及 proxy 的host 改变后，证书的处理问题
+* CLUSTER_KUBERNETES_SVC_IP 是我们定义的 kubernetes 服务 IP (预分配，一般是 SERVICE_CIDR 中第一个IP)
+* "kubernetes.default.svc.cluster.local" 等几个域名是 Kubernetes 集群内部使用的域名也要加入
+* "10.254.0.1" 这个是和后面kube-apiserver 启动参数 '--service-cluster-ip-range' 紧密相关的ip地址通常是'--service-cluster-ip-range' 范围内的第一个ip地址。
+* kubernetes.default.svc.cluster.local , service-cluster-ip-range, 等DNS和集群内部访问 kube-apiserver 相关的问题我们在后续文章中再讨论
+
+#### 生成 Kubernetes RBAC CA
+
+```
+                        ┌─────────────────────────────────────────────┐                      
+                        │             Kubernetes Root CA              │                      
+                        └──────────────────────┬──────────────────────┘                      
+               ┌───────────────────────────────▼────────────────────────────────┐            
+               │                       Kubernetes RBAC CA                       │            
+               └────────────────────────────────────────────────────────────────┘            
+```
+* 在kubernetes 1.6 中 RBAC 已经被全面引入，kube-controller-manager, kube-scheduler, kubelet, kubeproxy 组件也都有其对应的RBAC角色。
+* 在采用TLS方式进行 组件间通信认证方式时，在kubernetes 中 RBAC 与 CA 的创建紧密相关，RBAC会使用CA 中的 "CN" 对应用户以及角色, 使用"O" 对应所在Group
+* kubernetes 中 RBAC 的 Roles and Role Bindings 以及 ClusterRole and ClusterRoleBinding 关系 不在本文的详细说明范围内
+* kubernetes RBAC 请参考 [kubernetes RBAC Docs](https://kubernetes.io/docs/admin/authorization/rbac/)
+* kubernetes authorization 请参考 [kubernetes authorization Docs](https://kubernetes.io/docs/admin/authorization/)
+
+生成脚本如下:
+```
+shell
+```
+
+
+#### 生成 kube-controller-manager 的 CA 证书
+```
+
+               ┌────────────────────────────────────────────────────────────────┐            
+               │                       Kubernetes RBAC CA                       │            
+               └──────┬────────────────────────┬──────────────────────────┬─────┘            
+                      │                        │                          │                  
+                      │                        │                          │                  
+ ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
+ │ kube-controller-manager CA │ │ kube-controller-manager CA │ │ kube-controller-manager CA │
+ │       10.138.48.164        │ │       10.138.232.252       │ │        10.138.24.24        │
+ └────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
+```
+
+* kube-controller-manager 的证书实际上是通过 CA 定义RBAC角色赋予组件(kube-controller-manager)对应权限
+* kube-apiserver 将提取证书中"CN"作为客户端的用户名，这里是system:kube-controller-manager(系统预置)
+* kube-apiserver 预定义的 RBAC Default ClusterRoleBindings 将 system:kube-controller-manager 用户与 system:kube-controller-manager 角色绑定。
+* kubernetes RBAC 关于组建的Docs 参考: [kubernetes authorization Docs-Core Component Roles](https://kubernetes.io/docs/admin/authorization/rbac/#core-component-roles)
+
+
+
+#### 生成 kube-scheduler 的 CA 证书
+```
+               ┌────────────────────────────────────────────────────────────────┐            
+               │                       Kubernetes RBAC CA                       │            
+               └──────┬────────────────────────┬──────────────────────────┬─────┘            
+                      │                        │                          │                  
+ ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
+ │     kube-scheduler CA      │ │     kube-scheduler CA      │ │     kube-scheduler CA      │
+ │       10.138.48.164        │ │       10.138.232.252       │ │        10.138.24.24        │
+ └────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
+```
+* kube-scheduler 的证书实际上是通过 CA 定义RBAC角色赋予组件(kube-scheduler)对应权限
+* kube-apiserver 将提取证书中"CN"作为客户端的用户名，这里是system:kube-scheduler(系统预置)
+* kube-apiserver 预定义的 RBAC Default ClusterRoleBindings 将 system:kube-scheduler 用户与 system:kube-scheduler 角色绑定。
+* kubernetes RBAC 关于组建的Docs 参考: [kubernetes authorization Docs-Core Component Roles](https://kubernetes.io/docs/admin/authorization/rbac/#core-component-roles)
+
+#### 生成 kubelet 的 CA 证书
+```
+               ┌────────────────────────────────────────────────────────────────┐            
+               │                       Kubernetes RBAC CA                       │            
+               └─────┬────────────────────────┬──────────────────────────┬──────┘            
+                     │                        │                          │                   
+┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
+│   kube-kubelet(node) CA    │ │   kube-kubelet(node) CA    │ │   kube-kubelet(node) CA    │
+│       10.138.48.164        │ │       10.138.232.252       │ │        10.138.24.24        │
+└────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
+```
+* kubelet 的证书实际上是通过 CA 定义RBAC角色赋予组件(system:nodes)对应权限
+* kube-apiserver 将提取证书中"CN"作为客户端的用户名，这里是system:node:<nodename>(系统预置)
+* kube-apiserver 预定义的 RBAC 使用的 ClusterRoleBindings system:nodes 将用户 system:nodes 群组(注意 这里与其他的组件不同是group 不是 user)与 ClusterRole system:node 绑定。
+* kubernetes RBAC 关于组建的Docs 参考: [kubernetes authorization Docs-Core Component Roles](https://kubernetes.io/docs/admin/authorization/rbac/#core-component-roles)
+* Kubernetes 1.7 已经建议使用 Node authorizer 方式来进行来进行每个Node 节点的 kubelet 授权, 但目前此功能还没有尝试，在这里我们还是使用传统的system:node 方式进行配置
+* Kubernetes 1.8 按照官方说法 将开始用Node authorizer 方式作为默认配置，我们会及时跟进
+* kubernetes 1.7 Node authorizer 具体官方说明请参考  [kubernetes authorization Docs-Using Node Authorization](https://kubernetes.io/docs/admin/authorization/node/)
+
+
+#### 生成 kubeproxy 的 CA 证书
+```
+               ┌────────────────────────────────────────────────────────────────┐            
+               │                       Kubernetes RBAC CA                       │            
+               └─────┬────────────────────────┬──────────────────────────┬──────┘            
+┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
+│     kube-kubeproxy CA      │ │     kube-kubeproxy CA      │ │     kube-kubeproxy CA      │
+│       10.138.48.164        │ │       10.138.232.252       │ │        10.138.24.24        │
+└────────────────────────────┘ └────────────────────────────┘ └────────────────────────────┘
+```
+
+* kubeproxy 的证书实际上是通过 CA 定义RBAC角色赋予组件(system:kube-proxy)对应权限
+* kube-apiserver 将提取证书中"CN"作为客户端的用户名，这里是system:kube-proxy(系统预置)
+* kube-apiserver 预定义的 RBAC Default ClusterRoleBindings 将 system:kube-proxy 用户与 system:node-proxier 角色绑定。
+* system:node-proxier具有kube-proxy组件访问ApiServer的相关权限。
+* kubernetes RBAC 关于组建的Docs 参考: [kubernetes authorization Docs-Core Component Roles](https://kubernetes.io/docs/admin/authorization/rbac/#core-component-roles)
+
+CN 指定该证书的 User为 system:kube-proxy。Kubernetes RBAC定义了ClusterRoleBinding将system:kube-proxy用户与system:node-proxier 角色绑定。system:node-proxier具有kube-proxy组件访问ApiServer的相关权限。
+
 
 ```
                        ┌────────────────────────────────────────────┐                       
