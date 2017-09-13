@@ -1,4 +1,4 @@
-#Kubernetes 1.7 HA 高可用集群部署
+## Kubernetes 1.7 HA 高可用集群部署
 
 
 本文档将介绍如何使用二进制包手动部署一个高可用的Kubernetes 1.7集群
