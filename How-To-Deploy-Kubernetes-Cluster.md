@@ -16,7 +16,7 @@
 
 * 本文档采用了 TLS 双向认证、RBAC授权等严格的安全机制，需要从头开始部署，否则会出现大量的认证、授权失败问题。同时 TLS 也是一把双刃剑，在安全加密和负载效率之间如何取得平衡也是我们关心的问题，欢迎大家联系我们广泛交流。
 
-## 0.集群设计理念
+## 集群设计理念
 
 整体集群设计规划
 ```
@@ -58,7 +58,17 @@ IP地址规划如下:
 * Host-02: 10.138.232.252
 * Host-03: 10.138.24.24
 
+Host name地址规划如下:
+* Host-00: node10
+* Host-01: node00
+* Host-02: node01
+* Host-03: node02
+请务必修改对应的host文件，否则会导致部署失败
+
+
 在实际部署当中，可以根据需要将不同的服务部署在更多的Host里面。
+
+### CA 必要工具安装
 
 ### CA 证书规划
 
@@ -81,13 +91,126 @@ IP地址规划如下:
 
 >注意，Kubernetes 集群很多组件严重依赖ETCD 都需要使用ETCD Client CA来进行ETCD 访问
 
+生成脚本如下:
+生成Cluster Root CA
+
+```
+cat > ../ca/cluster-root-ca-csr.json <<EOF
+{
+  "CN": "cluster-root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+cfssl gencert -initca ../ca/cluster-root-ca-csr.json | cfssljson -bare ../ca/cluster-root-ca
+```
+
+
+生成 ETCD Root CA & kubernetes Root CA
+```
+cat > ../ca/cluster-etcd-kubernetes-root-ca-config.json <<EOF
+{
+  "signing":{
+    "default":{
+      "expiry":"43800h"
+    },
+    "profiles":{
+      "etcd-root":{
+        "expiry":"43800h",
+        "usages":[
+          "signing",
+          "key encipherment",
+          "server auth",
+          "client auth"
+        ]
+      },
+      "kubernetes-root":{
+        "expiry":"43800h",
+        "usages":[
+          "signing",
+          "key encipherment",
+          "server auth",
+          "client auth"
+        ]
+      }
+    }
+  }
+}
+EOF
+
+cat > ../ca/etcd-root-ca-csr.json <<EOF
+{
+  "CN": "etcd-root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+
+cat > ../ca/kubernetes-root-ca-csr.json <<EOF
+{
+  "CN": "kubernetes-root-ca",
+  "key": {
+    "algo": "rsa",
+    "size": 2048
+  },
+  "names": [
+    {
+      "C": "CN",
+      "ST": "BeiJing",
+      "L": "BeiJing",
+      "O": "k8s",
+      "OU": "System"
+    }
+  ]
+}
+EOF
+
+
+cfssl gencert \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
+    -config=../ca/cluster-etcd-kubernetes-root-ca-config.json \
+    -profile=etcd-root ../ca/etcd-root-ca-csr.json \
+    | cfssljson -bare ../ca/etcd-root-ca
+
+cfssl gencert \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
+    -config=../ca/cluster-etcd-kubernetes-root-ca-config.json \
+    -profile=kubernetes-root ../ca/kubernetes-root-ca-csr.json \
+    | cfssljson -bare ../ca/kubernetes-root-ca
+```
+
 ETCD CA 体系
 
 ```
                    ┌────────────────────┐                 
                    │       ETCD01       │                 
                    │ 10.138.48.164:2379 │                 
-                   │                    │                 
                    └─▲────────────────▲─┘                 
                  ┌───┴──┐         ┌───┴──┐                
                  │ peer │         │ peer │                
@@ -112,12 +235,7 @@ ETCD CA 体系
 │   10.138.48.164    │ │   10.138.232.252   │ │    10.138.24.24    │
 └────────────────────┘ └────────────────────┘ └────────────────────┘
 ```
-首先通过ETCD Root CA为三个ETCD Server分配CA，此CA用于向ETCD Client提供ETCD Server合法性的认证
-
-生成脚本如下:
-```
-shell
-```
+首先通过ETCD Root CA为三个ETCD Server 分配 CA，此CA用于向ETCD Client提供ETCD Server合法性的认证
 
 
 通过ETCD Root CA为ETCD 之间的Peer分配CA，此CA用于ETCD 各member之间进行提供合法性认证
@@ -126,18 +244,11 @@ shell
            ┌─────────────────────────────────────────────┐          
            │                ETCD Root CA                 │          
            └────┬────────────────┬─────────────────┬─────┘          
-                │                │                 │                
-                │                │                 │                
 ┌───────────────▼────┐ ┌─────────▼──────────┐ ┌────▼───────────────┐
 │    ETCD Peer CA    │ │    ETCD Peer CA    │ │    ETCD Peer CA    │
 │   10.138.48.164    │ │   10.138.232.252   │ │    10.138.24.24    │
 └────────────────────┘ └────────────────────┘ └────────────────────┘
 ```
-生成脚本如下:
-```
-shell
-```
-
 
 通过ETCD Root CA签发 ETCD Client Parent CA，通过ETCD Client Parent CA，签发所有的ETCD client CA提供 ETCD Server 验证 Client 端合法性认证
 ```
@@ -153,9 +264,324 @@ shell
 └──────────────────┘└──────────────────┘└──────────────────┘└──────────────────┘└──────────────────┘
 
 ```
-生成脚本如下:
+ETCD Server Peer Client CA生成脚本如下:
+
+* ETCD  CA config json生成脚本
 ```
-shell
+cat > ../ca/etcd-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "server": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth"
+                ]
+            },
+            "client": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "peer": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+```
+
+* ETCD Server CA 生成脚本
+```
+cat > ../ca/etcd-server-00-ca.json <<EOF
+{
+    "CN": "etcd-server-00",
+    "hosts": ["10.138.48.164"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/etcd-server-01-ca.json <<EOF
+{
+    "CN": "etcd-server-01",
+    "hosts": ["10.138.232.252"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/etcd-server-02-ca.json <<EOF
+{
+    "CN": "etcd-server-02",
+    "hosts": ["10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=server ../ca/etcd-server-00-ca.json \
+    | cfssljson -bare ../ca/etcd-server-00-ca
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=server ../ca/etcd-server-01-ca.json \
+    | cfssljson -bare ../ca/etcd-server-01-ca
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=server ../ca/etcd-server-02-ca.json \
+    | cfssljson -bare ../ca/etcd-server-02-ca
+
+```
+
+* ETCD Peer CA 生成脚本
+```
+cat > ../ca/etcd-peer-00-ca.json <<EOF
+{
+    "CN": "etcd-peer-00",
+    "hosts": ["10.138.48.164"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/etcd-peer-01-ca.json <<EOF
+{
+    "CN": "etcd-peer-01",
+    "hosts": ["10.138.232.252"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/etcd-peer-02-ca.json <<EOF
+{
+    "CN": "etcd-peer-02",
+    "hosts": ["10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=peer ../ca/etcd-peer-00-ca.json \
+    | cfssljson -bare ../ca/etcd-peer-00-ca
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=peer ../ca/etcd-peer-01-ca.json \
+    | cfssljson -bare ../ca/etcd-peer-01-ca
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=peer ../ca/etcd-peer-02-ca.json \
+    | cfssljson -bare ../ca/etcd-peer-02-ca
+
+```
+
+
+* ETCD Client CA 生成脚本
+```
+cat > ../ca/etcd-client-calico-ca.json <<EOF
+{
+    "CN": "etcd-client-calico",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=client ../ca/etcd-client-calico-ca.json \
+    | cfssljson -bare ../ca/etcd-client-calico-ca
+
+cat > ../ca/etcd-client-kubernetes-ca.json <<EOF
+{
+    "CN": "etcd-client-kubernetes",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=client ../ca/etcd-client-kubernetes-ca.json \
+    | cfssljson -bare ../ca/etcd-client-kubernetes-ca
+
+cat > ../ca/etcd-client-kubedns-ca.json <<EOF
+{
+    "CN": "etcd-client-kubedns",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=client ../ca/etcd-client-kubedns-ca.json \
+    | cfssljson -bare ../ca/etcd-client-kubedns-ca
+
+cat > ../ca/etcd-client-other-general-ca.json <<EOF
+{
+    "CN": "etcd-client-other-general",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/etcd-root-ca.pem \
+    -ca-key=../ca/etcd-root-ca-key.pem \
+    -config=../ca/etcd-ca-config.json \
+    -profile=client ../ca/etcd-client-other-general-ca.json \
+    | cfssljson -bare ../ca/etcd-client-other-general-ca
 ```
 
 ### 生成 Kubernetes 相关证书
@@ -175,8 +601,110 @@ shell
 
 生成脚本如下:
 ```
-shell
+cat > ../ca/kube-apiserver-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "kube-apiserver": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+
+cat > ../ca/kube-apiserver-00-ca.json <<EOF
+{
+    "CN": "kube-apiserver-00",
+    "hosts": ["10.138.232.140","10.138.48.164"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/kube-apiserver-01-ca.json <<EOF
+{
+    "CN": "kube-apiserver-01",
+    "hosts": ["10.138.232.140","10.138.232.252"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cat > ../ca/kube-apiserver-02-ca.json <<EOF
+{
+    "CN": "kube-apiserver-02",
+    "hosts": ["10.138.232.140","10.138.24.24"],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-root-ca.pem \
+    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -config=../ca/kube-apiserver-ca-config.json \
+    -profile=kube-apiserver ../ca/kube-apiserver-00-ca.json \
+    | cfssljson -bare ../ca/kube-apiserver-00-ca
+
+cfssl gencert \
+    -ca=../ca/kubernetes-root-ca.pem \
+    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -config=../ca/kube-apiserver-ca-config.json \
+    -profile=kube-apiserver ../ca/kube-apiserver-01-ca.json \
+    | cfssljson -bare ../ca/kube-apiserver-01-ca
+
+cfssl gencert \
+    -ca=../ca/kubernetes-root-ca.pem \
+    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -config=../ca/kube-apiserver-ca-config.json \
+    -profile=kube-apiserver ../ca/kube-apiserver-02-ca.json \
+    | cfssljson -bare ../ca/kube-apiserver-02-ca
+
 ```
+> "10.138.232.140" 为HAProxy IP
+
 
 * Kube-apiserver 要通过HAProxy进行负载均衡，在每个 Kube-apiserver 的证书中需要包含 HAProxy 访问 Kube-apiserver。
 * 这里我们没有考虑 proxy 本身的高可用，以及 proxy 的host 改变后，证书的处理问题
@@ -203,7 +731,52 @@ shell
 
 生成脚本如下:
 ```
-shell
+cat > ../ca/kubernetes-rbac-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "rbac": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "server auth",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+
+cat > ../ca/kubernetes-rbac-ca.json <<EOF
+{
+    "CN": "rbac",
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "k8s",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-root-ca.pem \
+    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -config=../ca/kubernetes-rbac-ca-config.json \
+    -profile=rbac ../ca/kubernetes-rbac-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-ca
 ```
 
 
@@ -213,8 +786,6 @@ shell
                ┌────────────────────────────────────────────────────────────────┐            
                │                       Kubernetes RBAC CA                       │            
                └──────┬────────────────────────┬──────────────────────────┬─────┘            
-                      │                        │                          │                  
-                      │                        │                          │                  
  ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
  │ kube-controller-manager CA │ │ kube-controller-manager CA │ │ kube-controller-manager CA │
  │       10.138.48.164        │ │       10.138.232.252       │ │        10.138.24.24        │
@@ -225,7 +796,6 @@ shell
 * kube-apiserver 将提取证书中"CN"作为客户端的用户名，这里是system:kube-controller-manager(系统预置)
 * kube-apiserver 预定义的 RBAC Default ClusterRoleBindings 将 system:kube-controller-manager 用户与 system:kube-controller-manager 角色绑定。
 * kubernetes RBAC 关于组建的Docs 参考: [kubernetes authorization Docs-Core Component Roles](https://kubernetes.io/docs/admin/authorization/rbac/#core-component-roles)
-
 
 
 #### 生成 kube-scheduler 的 CA 证书
@@ -284,6 +854,429 @@ shell
 CN 指定该证书的 User为 system:kube-proxy。Kubernetes RBAC定义了ClusterRoleBinding将system:kube-proxy用户与system:node-proxier 角色绑定。system:node-proxier具有kube-proxy组件访问ApiServer的相关权限。
 
 
+生成 RBAC core component roles 所需的证书:
+
+* 配置 RBAC core component roles CA 对应 config json 文件
+```
+cat > ../ca/kubernetes-rbac-core-component-roles-ca-config.json <<EOF
+{
+    "signing": {
+        "default": {
+            "expiry": "43800h"
+        },
+        "profiles": {
+            "kube-controller-manager": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kube-scheduler": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kubelet-node": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            },
+            "kube-proxy": {
+                "expiry": "43800h",
+                "usages": [
+                    "signing",
+                    "key encipherment",
+                    "client auth"
+                ]
+            }
+        }
+    }
+}
+EOF
+```
+
+* 配置 RBAC kube-controller-manager 对应 CA 文件
+```
+#---rbac-kube-controller-manager-00
+cat > ../ca/kubernetes-rbac-kube-controller-manager-00-ca.json <<EOF
+{
+    "CN": "system:kube-controller-manager",
+    "hosts": [
+        "10.138.48.164"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-controller-manager",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-00-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-00-ca
+
+#---rbac-kube-controller-manager-01
+cat > ../ca/kubernetes-rbac-kube-controller-manager-01-ca.json <<EOF
+{
+    "CN": "system:kube-controller-manager",
+    "hosts": [
+        "10.138.232.252"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-controller-manager",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-01-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-01-ca
+
+#---rbac-kube-controller-manager-02
+cat > ../ca/kubernetes-rbac-kube-controller-manager-02-ca.json <<EOF
+{
+    "CN": "system:kube-controller-manager",
+    "hosts": [
+        "10.138.24.24"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-controller-manager",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-02-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-02-ca
+
+```
+* 配置 RBAC kube-scheduler 对应 CA 文件
+```
+
+cat > ../ca/kubernetes-rbac-kube-scheduler-00-ca.json <<EOF
+{
+    "CN": "system:kube-scheduler",
+    "hosts": [
+        "10.138.48.164"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-scheduler",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-00-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-00-ca
+
+
+#---
+cat > ../ca/kubernetes-rbac-kube-scheduler-01-ca.json <<EOF
+{
+    "CN": "system:kube-scheduler",
+    "hosts": [
+        "10.138.232.252"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-scheduler",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-01-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-01-ca
+#---
+cat > ../ca/kubernetes-rbac-kube-scheduler-02-ca.json <<EOF
+{
+    "CN": "system:kube-scheduler",
+    "hosts": [
+        "10.138.24.24"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-scheduler",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-02-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-02-ca
+
+```
+* 配置 RBAC kubelet 在不同 node 的对应 CA 文件
+```
+cat > ../ca/kubernetes-rbac-kubelet-node-00-ca.json <<EOF
+{
+    "CN": "system:node:node00",
+    "hosts": [
+        "10.138.48.164"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:nodes",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-00-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-00-ca
+#---
+cat > ../ca/kubernetes-rbac-kubelet-node-01-ca.json <<EOF
+{
+    "CN": "system:node:node01",
+    "hosts": [
+        "10.138.232.252"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:nodes",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-01-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-01-ca
+#---
+cat > ../ca/kubernetes-rbac-kubelet-node-02-ca.json <<EOF
+{
+    "CN": "system:node:node02",
+    "hosts": [
+        "10.138.24.24"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:nodes",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-02-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-02-ca
+
+```
+* 配置 RBAC kube-proxy 在不同 node 的对应 CA 文件
+```
+
+
+cat > ../ca/kubernetes-rbac-kube-proxy-00-ca.json <<EOF
+{
+    "CN": "system:kube-proxy",
+    "hosts": [
+        "10.138.48.164"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-proxy",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-00-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-00-ca
+#---
+cat > ../ca/kubernetes-rbac-kube-proxy-01-ca.json <<EOF
+{
+    "CN": "system:kube-proxy",
+    "hosts": [
+        "10.138.232.252"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-proxy",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-01-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-01-ca
+
+#---
+cat > ../ca/kubernetes-rbac-kube-proxy-02-ca.json <<EOF
+{
+    "CN": "system:kube-proxy",
+    "hosts": [
+        "10.138.24.24"
+    ],
+    "key": {
+        "algo": "rsa",
+        "size": 2048
+    },
+    "names": [
+        {
+          "C": "CN",
+          "ST": "BeiJing",
+          "L": "BeiJing",
+          "O": "system:kube-proxy",
+          "OU": "System"
+        }
+    ]
+}
+EOF
+
+cfssl gencert \
+    -ca=../ca/kubernetes-rbac-ca.pem \
+    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
+    -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-02-ca.json \
+    | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-02-ca
+#---
+
+
+```
+
+
+### ETCD 部署方式规划
 ```
                        ┌────────────────────────────────────────────┐                       
                        │┌───────────┐┌────────────────┐┌───────────┐│                       
@@ -340,52 +1333,6 @@ ETCD的集群部署中为了提高HA能力，官方建议采用通过proxy的方
 * 其他组件访问 ETCD集群都使用通过ETCD root CA 签发的ETCD Client CA 表明自己的身份
 * ETCD-gateway ETCD-gRPC-Proxy ETCD-Proxy 是否可以不配置证书 通过Client CA 进行proxy 需要验证
 
-同时部署ETCD-getway ETCD-gRPC-Proxy
-```
-
-
-                         ┌──────────────────────────────────────┐                           
-                         │  ┌──────────────┐┌──────────────────┐│                           
-                         │  │ ETCD-getway  ││ ETCD-gRPC-Proxy  ││                           
-                         │  └──────────────┘└──────────────────┘│                           
-                         │           ┌──────────────┐           │                           
-                         │           │    ETCD00    │           │                           
-                         │           └──────────────┘           │                           
-                         └──────────────────────────────────────┘                           
-   ┌──────────────────────────────────────┐    ┌──────────────────────────────────────┐     
-   │ ┌──────────────┐ ┌──────────────────┐│    │ ┌──────────────┐ ┌──────────────────┐│     
-   │ │ ETCD-getway  │ │ ETCD-gRPC-Proxy  ││    │ │ ETCD-getway  │ │ ETCD-gRPC-Proxy  ││     
-   │ └──────────────┘ └──────────────────┘│    │ └──────────────┘ └──────────────────┘│     
-   │           ┌──────────────┐           │    │           ┌──────────────┐           │     
-   │           │    ETCD00    │           │    │           │    ETCD00    │           │     
-   │           └──────────────┘           │    │           └──────────────┘           │     
-   └──────────────────────────────────────┘    └──────────────────────────────────────┘     
-
-```
-
-
-
-在所有的集群组件都支持 ETCDv3 时，推荐只部署ETCD-gRPC-Proxy
-```
-                                 ┌────────────────────┐                                     
-                                 │┌──────────────────┐│                                     
-                                 ││ ETCD-gRPC-Proxy  ││                                     
-                                 │└──────────────────┘│                                     
-                                 │  ┌──────────────┐  │                                     
-                                 │  │    ETCD00    │  │                                     
-                                 │  └──────────────┘  │                                     
-                                 └────────────────────┘                                     
-                      ┌────────────────────┐ ┌────────────────────┐                         
-                      │┌──────────────────┐│ │┌──────────────────┐│                         
-                      ││ ETCD-gRPC-Proxy  ││ ││ ETCD-gRPC-Proxy  ││                         
-                      │└──────────────────┘│ │└──────────────────┘│                         
-                      │  ┌──────────────┐  │ │  ┌──────────────┐  │                         
-                      │  │    ETCD00    │  │ │  │    ETCD00    │  │                         
-                      │  └──────────────┘  │ │  └──────────────┘  │                         
-                      └────────────────────┘ └────────────────────┘                         
-
-```
-
 
 需要验证 Flannel 是否可以通过 ETCD-getway访问 ETCD集群(开启v2支持)，如果不可以只能使用ETCD-Proxy
 
@@ -441,95 +1388,6 @@ ETCD的集群部署中为了提高HA能力，官方建议采用通过proxy的方
 
 ```
 
-### CA总体结构
-
-对于 Kubernetes集群总体的CA体系我们进行如下设计
-
-```
-
-
-
-                                                                           ┌─────────────────┐               
-┌────────────────────┐                                                     │┌───────────────┐│               
-│┌──────────────────┐│                                                     ││ETCD Server 00 ││               
-││    Kubernetes    ││                                                     ││    Peer CA    ││               
-││  ETCD Client CA  ││                                                     │└───────────────┘│               
-│└──────────────────┘│                                                     │┌───────────────┐│               
-│┌──────────────────┐│                                                     ││ETCD Server 00 ││               
-││     Flannel      ││                                                     ││    Peer CA    ││               
-││  ETCD Client CA  ││                                                     │└───────────────┘│               
-│└──────────────────┘│                                                     │┌───────────────┐│               
-│┌──────────────────┐│    ┌──────────────────┐   ┌────────────────────┐    ││ETCD Server 00 ││               
-││      Calico      ││    │  ETCD Client CA  │   │   ETCD Server CA   │    ││    Peer CA    ││               
-││  ETCD Client CA  ││◀───│                  │   │ to All ETCD Server │    │└───────────────┘│               
-│└──────────────────┘│    └──────────────────┘   └────────────────────┘    └─────────────────┘               
-│┌──────────────────┐│              ▲                       ▲                       ▲                        
-││     KubeDNS      ││              │                       │                       │                        
-││  ETCD Client CA  ││              │             ┌──────────────────┐              │                        
-│└──────────────────┘│              └─────────────│   ETCD Root CA   │──────────────┘                        
-│┌──────────────────┐│                            └──────────────────┘                                       
-││      Other       ││                                      ▲                                                
-││  ETCD Client CA  ││                                      │                                                
-│└──────────────────┘│                            ┌──────────────────┐                                       
-└────────────────────┘                            │ Cluster Root CA  │                                       
-                                                  └──────────────────┘                                       
-                                                            │                                                
-                                                            ▼                                                
-                                                  ┌──────────────────┐                                       
-                                                  │Kubernetes Root CA│                                       
-                                                  └──────────────────┘                                       
-                                                            │                                                
-                                                            ▼                                                
-                                                  ┌──────────────────┐      ┌──────────────────────────────┐
-                                                  │    Kubernetes    │      │          Kubernetes          │
-                                                  │  System Root CA  │─────▶│           RBAC CA            │
-                                                  └──────────────────┘      └───────────────┬──────────────┘
-                                                            │                               │                
-                                                            │               ┌───────────────▼───────────────┐
-                                                ┌───────────┼───────────────┴─────────────────────────────┐ │
-                                                │ ┌─────────▼────────┐    Master                          │ │
-                                                │ │  Kube-apiserver  │         ┌────────────────────────┐ │ │
-                                                │ │    Server CA     │         │kube-controller-manager │ │ │
-                                                │ └──────────────────┘         │     to all Host CA     │ │ │
-                                                │                              └────────────────────────┘ │ │
-                                                │                              ┌────────────────────────┐ │ │
-                                                │                              │     kube-scheduler     │ │ │
-                                                │                              │     to all Host CA     │ │ │
-                                                │                              └────────────────────────┘ │ │
-                                                └───────────────────────────┬─────────────────────────────┘ │
-                                                                            │  ┌──────────────────────────┐ │
-                                                                            │  │           Node           │ │
-                                                                            │  │┌────────────────────────┐│ │
-                                                                            │  ││     kube-kubeproxy     ││ │
-                                                                            │  ││     to all Host CA     ││ │
-                                                                            │  │└────────────────────────┘│ │
-                                                                            │  │┌────────────────────────┐│ │
-                                                                            │  ││   kube-kubelet(node)   ││ │
-                                                                            │  ││     node CA (1-n)      ││ │
-                                                                            │  │└────────────────────────┘│ │
-                                                                            │  └──────────────────────────┘ │
-                                                                            │   ┌────────────────────────┐  │
-                                                                            │   │       kubernetes       │  │
-                                                                            │   │        admin CA        │  │
-                                                                            │   └────────────────────────┘  │
-                                                                            │   ┌────────────────────────┐  │
-                                                                            │   │       kubernetes       │  │
-                                                                            │   │   Service account CA   │  │
-                                                                            │   └────────────────────────┘  │
-                                                                            │   ┌────────────────────────┐  │
-                                                                            │   │       kubernetes       │  │
-                                                                            │   │     other RBAC CA      │  │
-                                                                            │   └────────────────────────┘  │
-                                                                            └───────────────────────────────┘
-
-```
-
-* Cluster Root CA: 整个集群的根证书，用来生成其他证书，需要安全保存
-* ETCD Root CA: 通过Cluster Root CA，生成的子证书，负责生成后续所有和ETCD相关的 Server 、Peer 、Client 证书。
- * 我们为所有ETCD Server Node颁发统一的证书  
-
-* Kubernetes Root CA: 通过Cluster Root CA，生成的子证书，负责生成后续所有和 Kubernetes 相关的各种证书
-
 
 ## 1.环境准备
 
@@ -552,9 +1410,10 @@ Node02: 10.138.24.24   (etcd master node docker Calico)
 
 规划以下集群 相关配置：
 
+```
 # TLS Bootstrapping 使用的 Token，可以使用命令 head -c 16 /dev/urandom | od -An -t x | tr -d ' ' 生成
 BOOTSTRAP_TOKEN="dec0ac166ff2dbf8eab068ca47decaa4"
-```
+
 # 建议用 未用的网段 来定义服务网段和 Pod 网段 (需要进一步细化 服务网段、POD网段、外部访问之间的关系)
 
 # 服务网段 (Service CIDR），部署前路由不可达，部署后集群内使用 IP:Port 可达
