@@ -624,7 +624,16 @@ EOF
 cat > ../ca/kube-apiserver-00-ca.json <<EOF
 {
     "CN": "kube-apiserver-00",
-    "hosts": ["10.138.232.140","10.138.48.164"],
+    "hosts": [
+    "10.138.48.164",
+    "kubernetes",
+    "kubernetes.default",
+    "kubernetes.default.svc",
+    "kubernetes.default.svc.cluster",
+    "kubernetes.default.svc.cluster.local",
+    "10.138.232.140",
+    "10.254.0.1"
+    ],
     "key": {
         "algo": "rsa",
         "size": 2048
@@ -644,7 +653,15 @@ EOF
 cat > ../ca/kube-apiserver-01-ca.json <<EOF
 {
     "CN": "kube-apiserver-01",
-    "hosts": ["10.138.232.140","10.138.232.252"],
+    "hosts": [
+    "10.138.232.252",
+    "kubernetes",
+    "kubernetes.default",
+    "kubernetes.default.svc",
+    "kubernetes.default.svc.cluster",
+    "kubernetes.default.svc.cluster.local",
+    "10.138.232.140",
+    "10.254.0.1"],
     "key": {
         "algo": "rsa",
         "size": 2048
@@ -664,7 +681,15 @@ EOF
 cat > ../ca/kube-apiserver-02-ca.json <<EOF
 {
     "CN": "kube-apiserver-02",
-    "hosts": ["10.138.232.140","10.138.24.24"],
+    "hosts": [
+    "10.138.24.24",
+    "kubernetes",
+    "kubernetes.default",
+    "kubernetes.default.svc",
+    "kubernetes.default.svc.cluster",
+    "kubernetes.default.svc.cluster.local",
+    "10.138.232.140",
+    "10.254.0.1"],
     "key": {
         "algo": "rsa",
         "size": 2048
