@@ -566,7 +566,7 @@ cfssl gencert \
 #### 生成 Kubernetes kube-apiserver 证书
 ```
         ┌─────────────────────────────────────────────┐       
-        │             Kubernetes Root CA              │       
+        │             Cluster Root CA                 │       
         └─────┬───────────────┬────────────────┬──────┘       
               │               │                │              
 ┌─────────────▼────┐ ┌────────▼─────────┐ ┌────▼─────────────┐
@@ -715,78 +715,23 @@ cfssl gencert \
 * "10.254.0.1" 这个是和后面kube-apiserver 启动参数 '--service-cluster-ip-range' 紧密相关的ip地址通常是'--service-cluster-ip-range' 范围内的第一个ip地址。
 * kubernetes.default.svc.cluster.local , service-cluster-ip-range, 等DNS和集群内部访问 kube-apiserver 相关的问题我们在后续文章中再讨论
 
-#### 生成 Kubernetes RBAC CA
+#### 生成 Kubernetes RBAC 相关core component roles CA
 
-```
-                        ┌─────────────────────────────────────────────┐                      
-                        │             Kubernetes Root CA              │                      
-                        └──────────────────────┬──────────────────────┘                      
-               ┌───────────────────────────────▼────────────────────────────────┐            
-               │                       Kubernetes RBAC CA                       │            
-               └────────────────────────────────────────────────────────────────┘            
-```
 * 在kubernetes 1.6 中 RBAC 已经被全面引入，kube-controller-manager, kube-scheduler, kubelet, kubeproxy 组件也都有其对应的RBAC角色。
+* kube-controller-manager, kube-scheduler, kubelet, kubeproxy 组件在 RBAC 中属于 core component roles 。
 * 在采用TLS方式进行 组件间通信认证方式时，在kubernetes 中 RBAC 与 CA 的创建紧密相关，RBAC会使用CA 中的 "CN" 对应用户以及角色, 使用"O" 对应所在Group
 * kubernetes 中 RBAC 的 Roles and Role Bindings 以及 ClusterRole and ClusterRoleBinding 关系 不在本文的详细说明范围内
 * kubernetes RBAC 请参考 [kubernetes RBAC Docs](https://kubernetes.io/docs/admin/authorization/rbac/)
 * kubernetes authorization 请参考 [kubernetes authorization Docs](https://kubernetes.io/docs/admin/authorization/)
+* kubernetes 1.7 开始将 kubelet 的 RBAC 准备迁移到 node authorization
 
 生成脚本如下:
-```
-cat > ../ca/kubernetes-rbac-ca-config.json <<EOF
-{
-    "signing": {
-        "default": {
-            "expiry": "43800h"
-        },
-        "profiles": {
-            "rbac": {
-                "expiry": "43800h",
-                "usages": [
-                    "signing",
-                    "key encipherment",
-                    "server auth",
-                    "client auth"
-                ]
-            }
-        }
-    }
-}
-EOF
-
-cat > ../ca/kubernetes-rbac-ca.json <<EOF
-{
-    "CN": "rbac",
-    "key": {
-        "algo": "rsa",
-        "size": 2048
-    },
-    "names": [
-        {
-          "C": "CN",
-          "ST": "BeiJing",
-          "L": "BeiJing",
-          "O": "k8s",
-          "OU": "System"
-        }
-    ]
-}
-EOF
-
-cfssl gencert \
-    -ca=../ca/kubernetes-root-ca.pem \
-    -ca-key=../ca/kubernetes-root-ca-key.pem \
-    -config=../ca/kubernetes-rbac-ca-config.json \
-    -profile=rbac ../ca/kubernetes-rbac-ca.json \
-    | cfssljson -bare ../ca/kubernetes-rbac-ca
-```
-
 
 #### 生成 kube-controller-manager 的 CA 证书
 ```
 
                ┌────────────────────────────────────────────────────────────────┐            
-               │                       Kubernetes RBAC CA                       │            
+               │                       Cluster Root CA                          │            
                └──────┬────────────────────────┬──────────────────────────┬─────┘            
  ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
  │ kube-controller-manager CA │ │ kube-controller-manager CA │ │ kube-controller-manager CA │
@@ -803,7 +748,7 @@ cfssl gencert \
 #### 生成 kube-scheduler 的 CA 证书
 ```
                ┌────────────────────────────────────────────────────────────────┐            
-               │                       Kubernetes RBAC CA                       │            
+               │                       Cluster Root CA                          │            
                └──────┬────────────────────────┬──────────────────────────┬─────┘            
                       │                        │                          │                  
  ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
@@ -819,7 +764,7 @@ cfssl gencert \
 #### 生成 kubelet 的 CA 证书
 ```
                ┌────────────────────────────────────────────────────────────────┐            
-               │                       Kubernetes RBAC CA                       │            
+               │                       Cluster Root CA                          │            
                └─────┬────────────────────────┬──────────────────────────┬──────┘            
                      │                        │                          │                   
 ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
@@ -839,7 +784,7 @@ cfssl gencert \
 #### 生成 kubeproxy 的 CA 证书
 ```
                ┌────────────────────────────────────────────────────────────────┐            
-               │                       Kubernetes RBAC CA                       │            
+               │                       Cluster Root CA                          │            
                └─────┬────────────────────────┬──────────────────────────┬──────┘            
 ┌────────────────────▼───────┐ ┌──────────────▼─────────────┐ ┌──────────▼─────────────────┐
 │     kube-kubeproxy CA      │ │     kube-kubeproxy CA      │ │     kube-kubeproxy CA      │
@@ -931,8 +876,8 @@ cat > ../ca/kubernetes-rbac-kube-controller-manager-00-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-00-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-00-ca
@@ -961,8 +906,8 @@ cat > ../ca/kubernetes-rbac-kube-controller-manager-01-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-01-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-01-ca
@@ -991,8 +936,8 @@ cat > ../ca/kubernetes-rbac-kube-controller-manager-02-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-controller-manager ../ca/kubernetes-rbac-kube-controller-manager-02-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-controller-manager-02-ca
@@ -1024,8 +969,8 @@ cat > ../ca/kubernetes-rbac-kube-scheduler-00-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-00-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-00-ca
@@ -1055,8 +1000,8 @@ cat > ../ca/kubernetes-rbac-kube-scheduler-01-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-01-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-01-ca
@@ -1084,8 +1029,8 @@ cat > ../ca/kubernetes-rbac-kube-scheduler-02-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kube-scheduler ../ca/kubernetes-rbac-kube-scheduler-02-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-scheduler-02-ca
@@ -1116,8 +1061,8 @@ cat > ../ca/kubernetes-rbac-kubelet-node-00-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-00-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-00-ca
@@ -1145,8 +1090,8 @@ cat > ../ca/kubernetes-rbac-kubelet-node-01-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-01-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-01-ca
@@ -1174,8 +1119,8 @@ cat > ../ca/kubernetes-rbac-kubelet-node-02-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kubelet-node-02-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kubelet-node-02-ca
@@ -1208,8 +1153,8 @@ cat > ../ca/kubernetes-rbac-kube-proxy-00-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-00-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-00-ca
@@ -1237,8 +1182,8 @@ cat > ../ca/kubernetes-rbac-kube-proxy-01-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-01-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-01-ca
@@ -1267,8 +1212,8 @@ cat > ../ca/kubernetes-rbac-kube-proxy-02-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-rbac-ca.pem \
-    -ca-key=../ca/kubernetes-rbac-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kubernetes-rbac-core-component-roles-ca-config.json \
     -profile=kubelet-node ../ca/kubernetes-rbac-kube-proxy-02-ca.json \
     | cfssljson -bare ../ca/kubernetes-rbac-kube-proxy-02-ca
