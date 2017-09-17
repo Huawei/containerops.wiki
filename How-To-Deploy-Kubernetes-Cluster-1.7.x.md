@@ -684,22 +684,22 @@ cat > ../ca/kube-apiserver-02-ca.json <<EOF
 EOF
 
 cfssl gencert \
-    -ca=../ca/kubernetes-root-ca.pem \
-    -ca-key=../ca/kubernetes-root-ca-key.pem \
-    -config=../ca/kube-apiserver-ca-config.json \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
+    -config=../ca/cluster-root-ca-config.json \
     -profile=kube-apiserver ../ca/kube-apiserver-00-ca.json \
     | cfssljson -bare ../ca/kube-apiserver-00-ca
 
 cfssl gencert \
-    -ca=../ca/kubernetes-root-ca.pem \
-    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kube-apiserver-ca-config.json \
     -profile=kube-apiserver ../ca/kube-apiserver-01-ca.json \
     | cfssljson -bare ../ca/kube-apiserver-01-ca
 
 cfssl gencert \
-    -ca=../ca/kubernetes-root-ca.pem \
-    -ca-key=../ca/kubernetes-root-ca-key.pem \
+    -ca=../ca/cluster-root-ca.pem \
+    -ca-key=../ca/cluster-root-ca-key.pem \
     -config=../ca/kube-apiserver-ca-config.json \
     -profile=kube-apiserver ../ca/kube-apiserver-02-ca.json \
     | cfssljson -bare ../ca/kube-apiserver-02-ca
@@ -1471,57 +1471,57 @@ kube-apiserver 启动命令：
 ```
 export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
 
-./bin/kubernetes/client/kubectl config set-cluster kubernetes \
---certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
---client-certificate="/opt/ca/kubernetes-ca/kubernetes-controller-manager.pem" \
---client-key="/opt/ca/kubernetes-ca/kubernetes-controller-manager-key.pem" \
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="../ca/cluster-root-ca.pem" \
+--client-certificate="../ca/kubernetes-rbac-kube-controller-manager-00-ca.pem" \
+--client-key="../ca/kubernetes-rbac-kube-controller-manager-00-ca-key.pem" \
 --server="${KUBE_APISERVER_PROXY}" \
 --embed-certs=true \
---kubeconfig=controller-manager.conf
+--kubeconfig=controller-manager00.conf
 
 
 # set-cluster
-./bin/kubernetes/client/kubectl config set-cluster kubernetes \
---certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="../ca/cluster-root-ca.pem" \
 --embed-certs=true \
 --server=${KUBE_APISERVER_PROXY} \
---kubeconfig=controller-manager.conf
+--kubeconfig=controller-manager00.conf
 
 # set-credentials
-./bin/kubernetes/client/kubectl config set-credentials system:kube-controller-manager \
---client-certificate="/opt/ca/kubernetes-ca/kubernetes-controller-manager.pem" \
---client-key="/opt/ca/kubernetes-ca/kubernetes-admin-controller-manager.pem" \
+../bin/kubernetes/client/kubectl config set-credentials system:kube-controller-manager \
+--client-certificate="../ca/kubernetes-rbac-kube-controller-manager-00-ca.pem" \
+--client-key="../ca/kubernetes-rbac-kube-controller-manager-00-ca-key.pem" \
 --embed-certs=true \
---kubeconfig=controller-manager.conf
+--kubeconfig=controller-manager00.conf
 
 # set-context
-./bin/kubernetes/client/kubectl config set-context system:kube-controller-manager@kubernetes \
+../bin/kubernetes/client/kubectl config set-context system:kube-controller-manager@kubernetes \
 --cluster=kubernetes \
 --user=system:kube-controller-manager \
---kubeconfig=controller-manager.conf
+--kubeconfig=controller-manager00.conf
 
 
 # set default context
-./bin/kubernetes/client/kubectl config use-context system:kube-controller-manager@kubernetes --kubeconfig=controller-manager.conf
+../bin/kubernetes/client/kubectl config use-context system:kube-controller-manager@kubernetes --kubeconfig=controller-manager00.conf
 
 ```
 
 * kube-controller-manager 的启动配置
 ```
-kube-controller-manager \
+../bin/kubernetes/server/kube-controller-manager \
 --logtostderr=true \
 --v=0 \
 --master=${KUBE_APISERVER} \
---kubeconfig=/etc/kubernetes/controller-manager.conf \
+--kubeconfig=./controller-manager00.conf \
 --cluster-name=kubernetes \
---cluster-signing-cert-file=/etc/kubernetes/pki/ca.pem \
---cluster-signing-key-file=/etc/kubernetes/pki/ca-key.pem \
---service-account-private-key-file=/etc/kubernetes/pki/ca-key.pem \
---root-ca-file=/etc/kubernetes/pki/ca.pem \
+--cluster-signing-cert-file=../ca/cluster-root-ca.pem \
+--cluster-signing-key-file=../ca/cluster-root-ca-key.pem \
+--service-account-private-key-file=../ca/cluster-root-ca-key.pem \
+--root-ca-file=../ca/cluster-root-ca.pem \
 --insecure-experimental-approve-all-kubelet-csrs-for-group=system:bootstrappers \
 --use-service-account-credentials=true \
---service-cluster-ip-range=10.96.0.0/12 \
---cluster-cidr=10.244.0.0/16 \
+--service-cluster-ip-range=10.254.0.0/16 \
+--cluster-cidr=172.30.0.0/16 \
 --allocate-node-cidrs=true \
 --leader-elect=true \
 --controllers=*,bootstrapsigner,tokencleaner
@@ -1531,52 +1531,268 @@ kube-controller-manager \
 ```
 export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
 
-./bin/kubernetes/client/kubectl config set-cluster kubernetes \
---certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
---client-certificate="/opt/ca/kubernetes-ca/kubernetes-scheduler-ca.pem" \
---client-key="/opt/ca/kubernetes-ca/kubernetes-scheduler-ca.pem" \
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="../ca/cluster-root-ca.pem" \
+--client-certificate="../ca/kubernetes-rbac-kube-scheduler-00-ca.pem" \
+--client-key="../ca/kubernetes-rbac-kube-scheduler-00-ca-key.pem" \
 --server="${KUBE_APISERVER_PROXY}" \
 --embed-certs=true \
---kubeconfig=scheduler.conf
+--kubeconfig=./scheduler00.conf
 
 
 # set-cluster
-./bin/kubernetes/client/kubectl config set-cluster kubernetes \
---certificate-authority="/opt/ca/kubernetes-ca/kubernetes-root-ca.pem" \
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+--certificate-authority="../ca/cluster-root-ca.pem" \
 --embed-certs=true \
 --server=${KUBE_APISERVER_PROXY} \
---kubeconfig=scheduler.conf
+--kubeconfig=./scheduler00.conf
 
 # set-credentials
-./bin/kubernetes/client/kubectl config set-credentials system:kube-scheduler \
---client-certificate="/opt/ca/kubernetes-ca/kubernetes-scheduler.pem" \
---client-key="/opt/ca/kubernetes-ca/kubernetes-scheduler-key.pem" \
+../bin/kubernetes/client/kubectl config set-credentials system:kube-scheduler \
+--client-certificate="../ca/kubernetes-rbac-kube-scheduler-00-ca.pem" \
+--client-key="../ca/kubernetes-rbac-kube-scheduler-00-ca-key.pem" \
 --embed-certs=true \
---kubeconfig=scheduler.conf
+--kubeconfig=./scheduler00.conf
 
 # set-context
-./bin/kubernetes/client/kubectl config set-context system:kube-scheduler@kubernetes \
+../bin/kubernetes/client/kubectl config set-context system:kube-scheduler@kubernetes \
 --cluster=kubernetes \
 --user=system:kube-scheduler \
---kubeconfig=scheduler.conf
+--kubeconfig=./scheduler00.conf
 
 
 # set default context
-./bin/kubernetes/client/kubectl \
+../bin/kubernetes/client/kubectl \
 config use-context system:kube-scheduler@kubernetes \
---kubeconfig=controller-manager.conf
+--kubeconfig=./scheduler00.conf
 
 ```
 
 * kube-scheduler 的启动配置
 
 ```
-./bin/kubernetes/server/kube-scheduler \
+../bin/kubernetes/server/kube-scheduler \
 --logtostderr=true \
 --v=0 \
 --master=${kube_api_server_proxy} \
---kubeconfig=/opt/ca/bin/kubernetes/scheduler.conf \
+--kubeconfig=./scheduler00.conf \
 --leader-elect=true
 ```
 
 ## 配置 Kubernetes Node 节点
+
+### 配置CNI & kubelet
+```
+wget https://github.com/containernetworking/cni/releases/download/v0.5.2/cni-amd64-v0.5.2.tgz
+tar xzf cni-amd64-v0.5.2.tgz
+```
+ls 可以看到如下文件
+bridge  cnitool  dhcp  flannel  host-local  ipvlan  loopback  macvlan  noop  ptp  tuning
+
+配置kubelet
+```
+<!-- # kube-apiserver haproxy IP
+export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
+# 集群 DNS 服务 IP (从 SERVICE_CIDR 中预分配)
+export CLUSTER_DNS_SVC_IP="10.254.0.2"
+# 集群 DNS 域名
+export CLUSTER_DNS_DOMAIN="cluster.local."
+export HOST_IP="10.138.48.164"
+
+# set-cluster
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+  --certificate-authority=../ca/cluster-root-ca.pem \
+  --embed-certs=true \
+  --server=${KUBE_APISERVER_PROXY} \
+  --kubeconfig=./kubelet00.conf
+
+# set-credentials
+../bin/kubernetes/client/kubectl config set-credentials system:node:node00 \
+  --client-certificate=../ca/kubernetes-rbac-kubelet-node-00-ca.pem \
+  --client-key=../ca/kubernetes-rbac-kubelet-node-00-ca-key.pem \
+  --embed-certs=true \
+  --kubeconfig=./kubelet00.conf
+
+# set-context
+../bin/kubernetes/client/kubectl config set-context system:node:node00@kubernetes \
+  --cluster=kubernetes \
+  --user=system:node:node00 \
+  --kubeconfig=./kubelet00.conf
+
+# set default context
+../bin/kubernetes/client/kubectl config use-context system:node:node00@kubernetes --kubeconfig=./kubelet00.conf
+
+
+../bin/kubernetes/server/kubelet \
+--kubeconfig=./kubelet00.conf \
+--address=${HOST_IP} \
+--hostname-override=${NODE_IP} \
+--pod-infra-container-image=gcr.io/google_containers/pause-amd64:3.0 \
+--experimental-bootstrap-kubeconfig=/etc/kubernetes/bootstrap.kubeconfig \
+
+--cluster-dns=${CLUSTER_DNS_SVC_IP} \
+--cluster-domain=${CLUSTER_DNS_DOMAIN} \
+--require-kubeconfig=true \
+--pod-manifest-path=./kubernetes-manifests \
+--allow-privileged=true \
+--authorization-mode=AlwaysAllow \
+--network-plugin=cni \
+--logtostderr=true \
+--v=0 \ -->
+
+#----------
+
+# kube-apiserver haproxy IP
+export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
+export HOST_IP="10.138.48.164"
+export BOOTSTRAP_TOKEN="dec0ac166ff2dbf8eab068ca47decaa4"
+
+# 集群 DNS 服务 IP (从 SERVICE_CIDR 中预分配)
+export CLUSTER_DNS_SVC_IP="10.254.0.2"
+# 集群 DNS 域名
+export CLUSTER_DNS_DOMAIN="cluster.local."
+
+# set-cluster
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+  --certificate-authority=../ca/cluster-root-ca.pem \
+  --embed-certs=true \
+  --server=${KUBE_APISERVER_PROXY} \
+  --kubeconfig=./kubelet00.conf
+
+# set-credentials
+../bin/kubernetes/client/kubectl config set-credentials system:node:node00 \
+  --client-certificate=../ca/kubernetes-rbac-kubelet-node-00-ca.pem \
+  --client-key=../ca/kubernetes-rbac-kubelet-node-00-ca-key.pem \
+  --embed-certs=true \
+  --kubeconfig=./kubelet00.conf
+
+# set-context
+../bin/kubernetes/client/kubectl config set-context system:node:node00@kubernetes \
+  --cluster=kubernetes \
+  --user=system:node:node00 \
+  --kubeconfig=./kubelet00.conf
+
+# set default context
+../bin/kubernetes/client/kubectl config use-context system:node:node00@kubernetes --kubeconfig=./kubelet00.conf
+
+# 配置集群
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
+  --certificate-authority=../ca/cluster-root-ca.pem \
+  --embed-certs=true \
+  --server=${KUBE_APISERVER_PROXY} \
+  --kubeconfig=./bootstrap.kubeconfig
+
+# 配置客户端认证
+
+../bin/kubernetes/client/kubectl config set-credentials kubelet-bootstrap \
+  --token=${BOOTSTRAP_TOKEN} \
+  --kubeconfig=./bootstrap.kubeconfig
+
+
+# 配置关联
+
+../bin/kubernetes/client/kubectl config set-context default \
+  --cluster=kubernetes \
+  --user=kubelet-bootstrap \
+  --kubeconfig=./bootstrap.kubeconfig
+
+
+# 配置默认关联
+../bin/kubernetes/client/kubectl config use-context default --kubeconfig=./bootstrap.kubeconfig
+
+# 启动kubelet
+../bin/kubernetes/server/kubelet \
+--api-servers==${KUBE_APISERVER_PROXY} \
+--address=${HOST_IP} \
+--hostname-override=${HOST_IP} \
+--pod-infra-container-image=gcr.io/google_containers/pause-amd64:3.0 \
+--experimental-bootstrap-kubeconfig=./bootstrap.kubeconfig \
+--kubeconfig=./kubelet00.conf \
+--require-kubeconfig=true \
+--cert-dir=./kubelet-ca \
+--cluster-dns=${CLUSTER_DNS_SVC_IP} \
+--cluster-domain=${CLUSTER_DNS_DOMAIN} \
+--pod-manifest-path=./kubernetes-manifests \
+--hairpin-mode promiscuous-bridge \
+--allow-privileged=true \
+--authorization-mode=AlwaysAllow \
+--serialize-image-pulls=false \
+--network-plugin=cni \
+--logtostderr=true \
+--v=0 \
+
+```
+
+* --address 不能设置为 127.0.0.1，否则后续 Pods 访问 kubelet 的 API 接口时会失败，因为 Pods 访问的 127.0.0.1 指向自己而不是 kubelet；
+* 如果设置了 --hostname-override 选项，则 kube-proxy 也需要设置该选项，否则会出现找不到 Node 的情况；
+* --experimental-bootstrap-kubeconfig 指向 bootstrap kubeconfig 文件，kubelet 使用该文件中的用户名和 token 向 kube-apiserver 发送 TLS Bootstrapping 请求；
+管理员通过了 CSR 请求后，kubelet 自动在 --cert-dir 目录创建证书和私钥文件(kubelet-client.crt 和 kubelet-client.key)，然后写入 --kubeconfig 文件(自动创建 --kubeconfig 指定的文件)；
+* 建议在 --kubeconfig 配置文件中指定 kube-apiserver 地址，如果未指定 --api-servers 选项，则必须指定 --require-kubeconfig 选项后才从配置文件中读取 kue-apiserver 的地址，否则 kubelet 启动后将找不到 kube-apiserver (日志中提示未找到 API Server），kubectl get nodes 不会返回对应的 Node 信息;
+* --cluster-dns 指定 kubedns 的 Service IP(可以先分配，后续创建 kubedns 服务时指定该 IP)，--cluster-domain 指定域名后缀，这两个参数同时指定后才会生效；
+kubelet cAdvisor 默认在所有接口监听 4194 端口的请求，对于有外网的机器来说不安全，ExecStartPost 选项指定的 iptables 规则只允许内网机器访问 4194 端口；
+
+```
+
+/sbin/iptables -A INPUT -s 10.0.0.0/8 -p tcp --dport 4194 -j ACCEPT
+/sbin/iptables -A INPUT -s 172.16.0.0/12 -p tcp --dport 4194 -j ACCEPT
+/sbin/iptables -A INPUT -s 192.168.0.0/16 -p tcp --dport 4194 -j ACCEPT
+/sbin/iptables -A INPUT -p tcp --dport 4194 -j DROP
+
+```
+
+>  创建 kube-proxy kubeconfig 文件
+```
+
+# kube-apiserver haproxy IP
+export KUBE_APISERVER_PROXY="https://10.138.232.140:19999"
+export HOST_IP="10.138.48.164"
+export BOOTSTRAP_TOKEN="dec0ac166ff2dbf8eab068ca47decaa4"
+
+# 服务网段 (Service CIDR），部署前路由不可达，部署后集群内使用 IP:Port 可达
+SERVICE_CIDR="10.254.0.0/16"
+# POD 网段 (Cluster CIDR），部署前路由不可达，**部署后**路由可达 (网络插件 保证)
+CLUSTER_CIDR="172.30.0.0/16"
+# 集群 DNS 服务 IP (从 SERVICE_CIDR 中预分配)
+export CLUSTER_DNS_SVC_IP="10.254.0.2"
+# 集群 DNS 域名
+export CLUSTER_DNS_DOMAIN="cluster.local."
+
+# 配置集群
+
+kubectl config set-cluster kubernetes \
+  --certificate-authority=../ca/cluster-root-ca.pem \
+  --embed-certs=true \
+  --server=${KUBE_APISERVER_PROXY} \
+  --kubeconfig=./kube-proxy00.kubeconfig
+
+
+# 配置客户端认证
+
+kubectl config set-credentials kube-proxy \
+  --client-certificate=../ca/kubernetes-rbac-kube-proxy-00-ca.pem \
+  --client-key=../ca/kubernetes-rbac-kube-proxy-00-ca-key.pem \
+  --embed-certs=true \
+  --kubeconfig=./kube-proxy00.kubeconfig
+
+
+# 配置关联
+
+kubectl config set-context default \
+  --cluster=kubernetes \
+  --user=kube-proxy \
+  --kubeconfig=./kube-proxy00.kubeconfig
+
+
+
+# 配置默认关联
+kubectl config use-context default --kubeconfig=./kube-proxy00.kubeconfig
+
+../bin/kubernetes/server/kube-proxy \
+--bind-address=${HOST_IP} \
+--hostname-override=${HOST_IP} \
+--cluster-cidr=${SERVICE_CIDR} \
+--kubeconfig=./kube-proxy00.kubeconfig \
+--logtostderr=true \
+--v=0
+
+```
