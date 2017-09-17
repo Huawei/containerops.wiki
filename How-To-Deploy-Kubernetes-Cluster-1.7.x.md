@@ -1759,7 +1759,7 @@ export CLUSTER_DNS_DOMAIN="cluster.local."
 
 # 配置集群
 
-kubectl config set-cluster kubernetes \
+../bin/kubernetes/client/kubectl config set-cluster kubernetes \
   --certificate-authority=../ca/cluster-root-ca.pem \
   --embed-certs=true \
   --server=${KUBE_APISERVER_PROXY} \
@@ -1768,7 +1768,7 @@ kubectl config set-cluster kubernetes \
 
 # 配置客户端认证
 
-kubectl config set-credentials kube-proxy \
+../bin/kubernetes/client/kubectl config set-credentials kube-proxy \
   --client-certificate=../ca/kubernetes-rbac-kube-proxy-00-ca.pem \
   --client-key=../ca/kubernetes-rbac-kube-proxy-00-ca-key.pem \
   --embed-certs=true \
@@ -1777,7 +1777,7 @@ kubectl config set-credentials kube-proxy \
 
 # 配置关联
 
-kubectl config set-context default \
+../bin/kubernetes/client/kubectl config set-context default \
   --cluster=kubernetes \
   --user=kube-proxy \
   --kubeconfig=./kube-proxy00.kubeconfig
@@ -1785,7 +1785,7 @@ kubectl config set-context default \
 
 
 # 配置默认关联
-kubectl config use-context default --kubeconfig=./kube-proxy00.kubeconfig
+../bin/kubernetes/client/kubectl config use-context default --kubeconfig=./kube-proxy00.kubeconfig
 
 ../bin/kubernetes/server/kube-proxy \
 --bind-address=${HOST_IP} \
@@ -1794,5 +1794,100 @@ kubectl config use-context default --kubeconfig=./kube-proxy00.kubeconfig
 --kubeconfig=./kube-proxy00.kubeconfig \
 --logtostderr=true \
 --v=0
+
+```
+
+```
+# 下载 yaml 文件
+wget http://docs.projectcalico.org/v2.3/getting-started/kubernetes/installation/hosted/calico.yaml
+wget http://docs.projectcalico.org/v2.3/getting-started/kubernetes/installation/rbac.yaml
+
+
+#修改 calico.yaml 配置
+
+配置etcd
+etcd_endpoints: "https://10.6.0.140:2379,https://10.6.0.187:2379,https://10.6.0.188:2379"
+
+#  calico到kubernetes的secrets寻找CA
+etcd_ca: "/calico-secrets/etcd-ca"  
+etcd_cert: "/calico-secrets/etcd-cert"
+etcd_key: "/calico-secrets/etcd-key"  
+
+#  calico 配置 base64 后的 etcd 访问 CA(括号里面是命令，实际粘贴base64 后的CA)
+etcd-key: (cat ../ca/etcd-client-calico-ca-key.pem | base64 | tr -d '\n')
+etcd-cert: (cat ../ca/etcd-client-calico-ca.pem | base64 | tr -d '\n')
+etcd-ca: (cat ../ca/cluster-root-ca.pem | base64 | tr -d '\n')
+
+
+#  以POD方式启动calico
+../bin/kubernetes/client/kubectl \
+--certificate-authority="../ca/cluster-root-ca.pem" \
+--client-certificate="../ca/kube-apiserver-admin-ca.pem" \
+--client-key="../ca/kube-apiserver-admin-ca-key.pem" \
+--server="https://10.138.232.140:19999" \
+apply -f calico.yaml
+
+# 添加calico的RBAC信息到kubernetes
+../bin/kubernetes/client/kubectl \
+--certificate-authority="../ca/cluster-root-ca.pem" \
+--client-certificate="../ca/kube-apiserver-admin-ca.pem" \
+--client-key="../ca/kube-apiserver-admin-ca-key.pem" \
+--server="https://10.138.232.140:19999" \
+apply -f calico-rbac.yaml
+
+#重新启动 kubelet
+
+```
+
+```
+# 国外镜像 有墙
+quay.io/calico/node:v1.3.0
+quay.io/calico/cni:v1.9.1
+quay.io/calico/kube-policy-controller:v0.6.0
+
+如果在国内部署请下载后放到私有仓库，或者其他可访问容器仓库
+```
+
+#### 安装 Calicoctl
+```
+wget https://github.com/projectcalico/calicoctl/releases/download/v1.5.0/calicoctl
+chmod +x calicoctl
+mkdir /etc/calico
+
+# 创建calicoctl访问ETCD的配置
+cat > /etc/calico/calicoctl.cfg <<EOF
+apiVersion: v1
+kind: calicoApiConfig
+metadata:
+spec:
+  datastoreType: "etcdv3"
+  etcdEndpoints: "https://10.6.0.140:2379,https://10.6.0.187:2379,https://10.6.0.188:2379"
+  etcdKeyFile: "/opt/kube-deploy/ca/etcd-client-calico-ca-key.pem"
+  etcdCertFile: "/opt/kube-deploy/ca/etcd-client-calico-ca.pem"
+  etcdCACertFile: "/opt/kube-deploy/ca/cluster-root-ca.pem"
+EOF
+
+# 检查calico 的状态
+../bin/calico/calicoctl  node status
+Calico process is running.
+
+IPv4 BGP status
++----------------+-------------------+-------+----------+-------------+
+|  PEER ADDRESS  |     PEER TYPE     | STATE |  SINCE   |    INFO     |
++----------------+-------------------+-------+----------+-------------+
+| 10.138.232.252 | node-to-node mesh | up    | 16:02:35 | Established |
+| 10.138.24.24   | node-to-node mesh | up    | 16:02:36 | Established |
++----------------+-------------------+-------+----------+-------------+
+
+IPv6 BGP status
+No IPv6 peers found.
+
+# 检查 calico 在 kube-system 的配置
+../bin/kubernetes/client/kubectl \
+--certificate-authority="../ca/cluster-root-ca.pem" \
+--client-certificate="../ca/kube-apiserver-admin-ca.pem" \
+--client-key="../ca/kube-apiserver-admin-ca-key.pem" \
+--server="https://10.138.232.140:19999" \
+get ds -n kube-system
 
 ```
