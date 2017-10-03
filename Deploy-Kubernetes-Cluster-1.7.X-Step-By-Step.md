@@ -1890,3 +1890,83 @@ No IPv6 peers found.
 get ds -n kube-system
 
 ```
+
+#### 配置 CoreDNS
+
+CoreDNS 和 KubeDNS 一样，采用 addons 方式来在kubernetes集群内部进行安装
+下载 CoreDNS 配置YAML 和 部署脚本
+```
+wget https://raw.githubusercontent.com/coredns/deployment/master/kubernetes/coredns.yaml.sed
+wget https://raw.githubusercontent.com/coredns/deployment/master/kubernetes/coredns-1.6.yaml.sed
+wget https://raw.githubusercontent.com/coredns/deployment/master/kubernetes/deploy.sh
+```
+我们安装的是 kubernetes 1.6 以上的版本，所以使用coredns-1.6.yaml.sed，同时还需要对coredns-1.6.yaml.sed进行修改
+```
+找到 
+
+kubernetes CLUSTER_DOMAIN {
+  cidrs SERVICE_CIDR
+}
+
+修改为：
+kubernetes CLUSTER_DOMAIN SERVICE_CIDR
+
+这个地方 coredns 不能识别 cidrs 的写法。
+```
+
+
+执行下面的命令 部署coredns
+```
+./deploy.sh 10.254.0.0/16 cluster.local coredns-1.6.yaml.sed | kubectl apply -f -
+
+kubectl delete --namespace=kube-system deployment kube-dns
+```
+删除原有 kube-dns 的 deployment 防止和coredns冲突。同时coredns会自己创建名为kube-dns的services
+
+
+可以通过使用radial/busyboxplus:curl 来测试 DNS 是否已经可以访问
+
+```
+kubectl run curl --image=radial/busyboxplus:curl -i --tty
+
+# nslookup kubernetes.default
+Server:    10.254.0.2
+Address 1: 10.254.0.2 kube-dns.kube-system.svc.cluster.local
+
+Name:      kubernetes.default
+Address 1: 10.254.0.1 kubernetes.default.svc.cluster.local
+
+```
+
+
+测试部署 kubernetes 官方的guestbook 来测试外网是否可以访问
+https://github.com/kubernetes/examples/blob/master/guestbook-go/README.md
+在没有对kubernetes进行LoadBalancer原生云支持的cloud上，建议直接使用externalIPs
+externalIPs 可以是任意 Node 节点的外网IP
+```
+guestbook-service.json
+{
+   "kind":"Service",
+   "apiVersion":"v1",
+   "metadata":{
+      "name":"guestbook",
+      "labels":{
+         "app":"guestbook"
+      }
+   },
+   "spec":{
+      "ports": [
+         {
+           "port":3000,
+           "targetPort":"http-server"
+         }
+      ],
+      "selector":{
+         "app":"guestbook"
+      },
+      "externalIPs": [
+        "165.227.12.13"
+      ]
+   }
+}
+```
