@@ -2007,3 +2007,12 @@ spec:
 --server="https://10.138.232.140:19999" \
 create -f kubernetes/definitions/wholeWeaveDemo.yaml
 ```
+查看Sock Shop 外部服务状态
+```
+/usr/local/bin/kubernetes.v1.7.8/kubectl \
+--certificate-authority="/opt/kube-deploy/ca/cluster-root-ca.pem" \
+--client-certificate="/opt/kube-deploy/ca/kube-admin-ca.pem" \
+--client-key="/opt/kube-deploy/ca/kube-admin-ca-key.pem" \
+--server="https://10.138.232.140:19999" \
+describe service front-end
+```
