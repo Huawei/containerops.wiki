@@ -1970,3 +1970,40 @@ guestbook-service.json
    }
 }
 ```
+
+在安装好kubernetes 集群 并配置好CNI网络以及DNS插件后可以使用 Sock Shop 来测试集群
+```
+git clone -b 0.0.12 https://github.com/microservices-demo/microservices-demo.git
+
+vim ./microservices-demo/deploy/kubernetes/definitions/wholeWeaveDemo.yaml
+
+```
+找到front-end 的 Service 修改为externalIPs的方式
+```
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-end
+  labels:
+    name: front-end
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 8888
+    targetPort: 8079
+  selector:
+    name: front-end
+  externalIPs:
+  - 138.197.196.161
+---
+```
+部署Sock Shop
+```
+/usr/local/bin/kubernetes.v1.7.8/kubectl \
+--certificate-authority="/opt/kube-deploy/ca/cluster-root-ca.pem" \
+--client-certificate="/opt/kube-deploy/ca/kube-admin-ca.pem" \
+--client-key="/opt/kube-deploy/ca/kube-admin-ca-key.pem" \
+--server="https://10.138.232.140:19999" \
+create -f kubernetes/definitions/wholeWeaveDemo.yaml
+```
